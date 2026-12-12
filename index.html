@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>LabPal · Multi-Agent Lab Scheduling Partner</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Top Navigation Bar -->
+  <header class="topbar glass">
+    <div class="topbar-left">
+      <div class="brand-badge">
+        <div>
+          <div class="brand-title">LabPal</div>
+          <div class="brand-sub" id="partnerSubtitle">Personal AI Partner</div>
+        </div>
+      </div>
+    </div>
+
+    <nav class="seg-tabs" aria-label="Primary views">
+      <button type="button" class="seg-btn active" data-view="overview">Overview</button>
+      <button type="button" class="seg-btn" data-view="negotiation">Negotiation</button>
+      <button type="button" class="seg-btn" data-view="calendar">Calendar</button>
+    </nav>
+
+    <div class="topbar-right">
+      <div class="student-switcher" id="studentSwitcher" role="group" aria-label="Switch active student"></div>
+      <button type="button" class="top-action-btn" id="briefingBtn" title="Private agent memory, voice & API settings">📄 Memory</button>
+      <button type="button" class="voice-out-btn" id="ttsToggle" title="Toggle spoken voice replies" aria-label="Toggle spoken voice replies">🔊</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- VIEW 1: OVERVIEW -->
+    <section id="view-overview" class="three-col">
+      <!-- Left Column: Live Negotiation -->
+      <article class="card glass col-side">
+        <div class="card-head">
+          <div>
+            <h2>Live Negotiation</h2>
+            <p class="sub-status"><i class="live-dot"></i> <span id="negSessionLabel">XMUM Chemistry Lab</span></p>
+          </div>
+          <div class="mini-toggle" role="group" aria-label="Log format">
+            <button type="button" class="tiny-btn active" data-logmode="plain">Plain</button>
+            <button type="button" class="tiny-btn" data-logmode="raw">JSON</button>
+          </div>
+        </div>
+
+        <div class="timeline-scroll" id="overviewNegList"></div>
+        <div class="bottom-pill" id="overviewNegFooter"></div>
+      </article>
+
+      <!-- Middle Hero Column: Morphing Orb + Frameless Conversation + Vibrating Typing Blanket -->
+      <article class="card glass-hero col-center" id="heroCard">
+        <div class="hero-top-row">
+          <span class="state-chip" id="orbStateChip">Idle · Ready</span>
+          <div class="hero-top-actions">
+            <button type="button" class="tiny-pill-btn ghost-pill" id="toggleOrbSizeBtn" hidden title="Switch between full orb and compact chat">⤢ Full Orb</button>
+            <button type="button" class="tiny-pill-btn" id="consultBtn" title="Click to talk by voice">
+              <span id="consultIcon">🎙️</span> <span id="consultLabel">Voice Talk</span>
+            </button>
+          </div>
+        </div>
+
+        <button type="button" class="key-notice" id="keyNoticeBtn" hidden></button>
+
+        <!-- Morphing Header: Full centered Orb in Hero mode -> Compact docked live Orb when chatting -->
+        <div class="orb-header" id="orbHeader">
+          <div class="orb-stage" id="orbStage" title="Click orb to talk by voice">
+            <canvas id="orbCanvas" width="280" height="280" aria-label="Audio-reactive LabPal partner orb"></canvas>
+          </div>
+          <div class="hero-identity">
+            <h1 id="heroTitle">LabPal</h1>
+            <p id="heroSub">Personal AI Partner</p>
+          </div>
+        </div>
+
+        <div class="wave-stage" id="heroWaveStage">
+          <canvas id="waveCanvas" width="400" height="46" aria-label="Live voice waveform"></canvas>
+        </div>
+
+        <!-- Frameless Conversation Stream -->
+        <div class="chat-feed" id="chatFeed" aria-live="polite"></div>
+
+        <!-- Audio-Vibrating Typing Blanket -->
+        <form class="center-ask" id="askForm" autocomplete="off">
+          <canvas id="barWaveCanvas" class="bar-wave" width="460" height="36" aria-hidden="true"></canvas>
+          <div class="ask-inner">
+            <input
+              id="askInput"
+              type="text"
+              placeholder="Talk or type to LabPal… e.g. 'What do I have on Wednesday?'"
+              aria-label="Message your LabPal personal agent"
+            >
+            <button type="button" class="mic-inline" id="micBtn" title="Push to talk" aria-label="Voice input">🎙️</button>
+            <button type="submit" class="send-inline" id="sendBtn" title="Send message">↑</button>
+          </div>
+        </form>
+      </article>
+
+      <!-- Right Column: Personal Schedule / Agenda -->
+      <article class="card glass col-side">
+        <div class="card-head">
+          <div>
+            <h2 id="agendaHeading">My Schedule</h2>
+            <p class="sub-muted" id="agendaSub">Week of 14 Dec · Optimal Plan</p>
+          </div>
+          <div class="mini-toggle" role="group" aria-label="Before or after negotiation">
+            <button type="button" class="tiny-btn active" data-planmode="after">Optimal</button>
+            <button type="button" class="tiny-btn" data-planmode="before">Solo</button>
+          </div>
+        </div>
+
+        <div class="timeline-scroll" id="overviewAgendaList"></div>
+        <div class="bottom-pill" id="nextUpPill"></div>
+      </article>
+    </section>
+
+    <!-- VIEW 2: NEGOTIATION & CLASH EXPLORER -->
+    <section id="view-negotiation" class="wide-view" hidden>
+      <div class="meeting-banner glass">
+        <div class="meeting-left">
+          <small class="eyebrow">AGENT-TO-AGENT INTERACTION LAYER</small>
+          <h2>Multi-Agent Roundtable &amp; Clash Explorer</h2>
+          <p id="meetingStatsLine"></p>
+        </div>
+        <div class="meeting-avatars" id="meetingAvatars"></div>
+        <div class="meeting-controls">
+          <button type="button" class="hero-btn primary-glow" id="rerunNegBtn">⚡ Re-run Meeting</button>
+          <button type="button" class="hero-btn" id="simOutageBtn">⚠️ Simulate Breakdown</button>
+          <button type="button" class="hero-btn" id="resetDemoBtn">↺ Reset Demo</button>
+        </div>
+      </div>
+
+      <div class="neg-grid">
+        <article class="card glass">
+          <div class="card-head">
+            <div>
+              <h2>Real Clash Scenes</h2>
+              <p class="sub-muted">Before vs. after timeline &amp; why an agent yielded</p>
+            </div>
+          </div>
+          <div class="clash-tabs" id="clashTabs"></div>
+          <div id="clashSceneDetail" class="clash-detail"></div>
+        </article>
+
+        <article class="card glass">
+          <div class="card-head">
+            <div>
+              <h2>Agent-to-Agent Protocol Transcript</h2>
+              <p class="sub-muted">Sanitized machine envelopes vs. plain-English summary</p>
+            </div>
+            <div class="mini-toggle">
+              <button type="button" class="tiny-btn active" data-logmode="plain">Plain English</button>
+              <button type="button" class="tiny-btn" data-logmode="raw">Raw JSON</button>
+            </div>
+          </div>
+          <div class="timeline-scroll tall-scroll" id="fullNegLog"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- VIEW 3: CALENDAR, PRESSURE MAP & BENCHMARKS -->
+    <section id="view-calendar" class="wide-view" hidden>
+      <article class="card glass">
+        <div class="card-head wrap-head">
+          <div>
+            <h2 id="calTitle">Two-Week Timetable</h2>
+            <p class="sub-muted" id="calSubtitle">14 Dec – 25 Dec 2026 · 08:00–18:00 half-hour verified slots</p>
+          </div>
+          <div class="cal-controls">
+            <div class="mini-toggle">
+              <button type="button" class="tiny-btn active" data-calscope="personal">My Private View</button>
+              <button type="button" class="tiny-btn" data-calscope="public">Public Lab Calendar</button>
+            </div>
+            <div class="mini-toggle">
+              <button type="button" class="tiny-btn active" data-calgroup="device">By Instrument</button>
+              <button type="button" class="tiny-btn" data-calgroup="person">By Researcher</button>
+            </div>
+          </div>
+        </div>
+        <div id="calendarTables" class="cal-tables"></div>
+      </article>
+
+      <div class="neg-grid">
+        <article class="card glass">
+          <div class="card-head">
+            <div>
+              <h2>Lab Instrument Pressure Map</h2>
+              <p class="sub-muted">Daily capacity utilization (%) across shared chemistry equipment</p>
+            </div>
+          </div>
+          <div id="pressureHeatmap"></div>
+        </article>
+
+        <article class="card glass">
+          <div class="card-head">
+            <div>
+              <h2>Benchmark Proof for Judges</h2>
+              <p class="sub-muted">Live comparison on identical lab demand using engine.js audit</p>
+            </div>
+          </div>
+          <div id="benchmarkTable"></div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- Slide-over Private Memory, Voice & API Settings Drawer -->
+  <aside class="drawer glass" id="briefingDrawer" hidden>
+    <div class="drawer-head">
+      <div>
+        <small class="eyebrow">PRIVATE AGENT MEMORY &amp; SETTINGS</small>
+        <h2 id="drawerTitle">Private Memory</h2>
+      </div>
+      <button type="button" class="btn-ghost" id="closeDrawerBtn">✕</button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+  </aside>
+
+  <!-- Outage Modal -->
+  <dialog class="glass-modal" id="outageDialog">
+    <form id="outageForm" method="dialog">
+      <h3>Simulate Instrument Breakdown</h3>
+      <p class="sub-muted">Blocks an instrument and triggers immediate multi-agent renegotiation.</p>
+      <label>Instrument
+        <select id="outDevice"></select>
+      </label>
+      <label>Day
+        <select id="outDay"></select>
+      </label>
+      <div class="two-inputs">
+        <label>From
+          <select id="outFrom"></select>
+        </label>
+        <label>Until
+          <select id="outTo"></select>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button type="submit" class="btn-accent" value="apply">Trigger Renegotiation</button>
+        <button type="button" class="btn-ghost" id="cancelOutageBtn">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="engine.js"></script>
+  <script src="agents.js"></script>
+  <script src="negotiate.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
