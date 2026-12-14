@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>LabPal · Multi-Agent Lab Scheduling Partner</title>
+  <title>LabPal · Multi-Agent Scheduling Partner</title>
   <script src="appearance.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -26,12 +26,16 @@
     </nav>
 
     <div class="topbar-right">
-      <div class="student-switcher" id="studentSwitcher" role="group" aria-label="Switch active student"></div>
+      <div class="student-switcher" id="studentSwitcher" role="group" aria-label="Switch or add member"></div>
+      <button type="button" class="top-action-btn preset-pill" id="modePresetBtn" title="Load 3-researcher clash demo or clear to start blank">⚡ Load Demo Preset</button>
       <button type="button" class="top-action-btn" id="briefingBtn" title="Private agent memory, voice & API settings">📄 Memory</button>
       <button type="button" class="top-action-btn" id="appearanceBtn" aria-haspopup="dialog">Appearance</button>
       <button type="button" class="voice-out-btn" id="ttsToggle" title="Toggle spoken voice replies" aria-label="Toggle spoken voice replies">🔊</button>
     </div>
   </header>
+
+  <!-- 4-Step Live Workflow Bar -->
+  <section class="workflow-bar glass" id="workflowBar" aria-label="Multi-agent scheduling workflow"></section>
 
   <main class="workspace">
     <!-- VIEW 1: OVERVIEW -->
@@ -41,9 +45,9 @@
         <div class="card-head">
           <div>
             <h2>Live Negotiation</h2>
-            <p class="sub-status"><i class="live-dot"></i> <span id="negSessionLabel">XMUM Chemistry Lab</span></p>
+            <p class="sub-status"><i class="live-dot"></i> <span id="negSessionLabel">Waiting for intake</span></p>
           </div>
-          <div class="mini-toggle" role="group" aria-label="Log format">
+          <div class="mini-toggle" id="overviewLogToggle" role="group" aria-label="Log format" hidden>
             <button type="button" class="tiny-btn active" data-logmode="plain">Plain</button>
             <button type="button" class="tiny-btn" data-logmode="raw">JSON</button>
           </div>
@@ -56,18 +60,14 @@
       <!-- Middle Hero Column: Morphing Orb + Frameless Conversation + Vibrating Typing Blanket -->
       <article class="card glass-hero col-center" id="heroCard">
         <div class="hero-top-row">
-          <span class="state-chip" id="orbStateChip">Idle · Ready</span>
+          <span class="state-chip" id="orbStateChip" hidden></span>
           <div class="hero-top-actions">
             <button type="button" class="tiny-pill-btn ghost-pill" id="toggleOrbSizeBtn" hidden title="Switch between full orb and compact chat">⤢ Full Orb</button>
-            <button type="button" class="tiny-pill-btn" id="consultBtn" title="Click to talk by voice">
-              <span id="consultIcon">🎙️</span> <span id="consultLabel">Voice Talk</span>
-            </button>
           </div>
         </div>
 
         <button type="button" class="key-notice" id="keyNoticeBtn" hidden></button>
 
-        <!-- Morphing Header: Full centered Orb in Hero mode -> Compact docked live Orb when chatting -->
         <div class="orb-header" id="orbHeader">
           <div class="orb-stage" id="orbStage" title="Click orb to talk by voice">
             <canvas id="orbCanvas" width="280" height="280" aria-label="Audio-reactive LabPal partner orb"></canvas>
@@ -82,17 +82,15 @@
           <canvas id="waveCanvas" width="400" height="46" aria-label="Live voice waveform"></canvas>
         </div>
 
-        <!-- Frameless Conversation Stream -->
         <div class="chat-feed" id="chatFeed" aria-live="polite"></div>
 
-        <!-- Audio-Vibrating Typing Blanket -->
         <form class="center-ask" id="askForm" autocomplete="off">
           <canvas id="barWaveCanvas" class="bar-wave" width="460" height="36" aria-hidden="true"></canvas>
           <div class="ask-inner">
             <input
               id="askInput"
               type="text"
-              placeholder="Talk or type to LabPal… e.g. 'What do I have on Wednesday?'"
+              placeholder="Message LabPal…"
               aria-label="Message your LabPal personal agent"
             >
             <button type="button" class="mic-inline" id="micBtn" title="Push to talk" aria-label="Voice input">🎙️</button>
@@ -106,9 +104,9 @@
         <div class="card-head">
           <div>
             <h2 id="agendaHeading">My Schedule</h2>
-            <p class="sub-muted" id="agendaSub">Week of 14 Dec · Optimal Plan</p>
+            <p class="sub-muted" id="agendaSub">No bookings yet</p>
           </div>
-          <div class="mini-toggle" role="group" aria-label="Before or after negotiation">
+          <div class="mini-toggle" id="overviewPlanToggle" role="group" aria-label="Before or after negotiation" hidden>
             <button type="button" class="tiny-btn active" data-planmode="after">Optimal</button>
             <button type="button" class="tiny-btn" data-planmode="before">Solo</button>
           </div>
@@ -129,9 +127,9 @@
         </div>
         <div class="meeting-avatars" id="meetingAvatars"></div>
         <div class="meeting-controls">
-          <button type="button" class="hero-btn primary-glow" id="rerunNegBtn">⚡ Re-run Meeting</button>
+          <button type="button" class="hero-btn primary-glow" id="loadPresetNegBtn">⚡ Load Demo Preset</button>
           <button type="button" class="hero-btn" id="simOutageBtn">⚠️ Simulate Breakdown</button>
-          <button type="button" class="hero-btn" id="resetDemoBtn">↺ Reset Demo</button>
+          <button type="button" class="hero-btn" id="resetDemoBtn">↺ Start Empty</button>
         </div>
       </div>
 
@@ -139,7 +137,7 @@
         <article class="card glass">
           <div class="card-head">
             <div>
-              <h2>Real Clash Scenes</h2>
+              <h2>Clash Scenes</h2>
               <p class="sub-muted">Before vs. after timeline &amp; why an agent yielded</p>
             </div>
           </div>
@@ -169,16 +167,16 @@
         <div class="card-head wrap-head">
           <div>
             <h2 id="calTitle">Two-Week Timetable</h2>
-            <p class="sub-muted" id="calSubtitle">14 Dec – 25 Dec 2026 · 08:00–18:00 half-hour verified slots</p>
+            <p class="sub-muted" id="calSubtitle"></p>
           </div>
-          <div class="cal-controls">
+          <div class="cal-controls" id="calControls">
             <div class="mini-toggle">
               <button type="button" class="tiny-btn active" data-calscope="personal">My Private View</button>
-              <button type="button" class="tiny-btn" data-calscope="public">Public Lab Calendar</button>
+              <button type="button" class="tiny-btn" data-calscope="public">Public Shared Calendar</button>
             </div>
             <div class="mini-toggle">
-              <button type="button" class="tiny-btn active" data-calgroup="device">By Instrument</button>
-              <button type="button" class="tiny-btn" data-calgroup="person">By Researcher</button>
+              <button type="button" class="tiny-btn active" data-calgroup="device">By Resource</button>
+              <button type="button" class="tiny-btn" data-calgroup="person">By Member</button>
             </div>
           </div>
         </div>
@@ -189,8 +187,8 @@
         <article class="card glass">
           <div class="card-head">
             <div>
-              <h2>Lab Instrument Pressure Map</h2>
-              <p class="sub-muted">Daily capacity utilization (%) across shared chemistry equipment</p>
+              <h2>Resource Pressure Map</h2>
+              <p class="sub-muted">Daily utilization (%) across concluded shared equipment</p>
             </div>
           </div>
           <div id="pressureHeatmap"></div>
@@ -199,8 +197,8 @@
         <article class="card glass">
           <div class="card-head">
             <div>
-              <h2>Benchmark Proof for Judges</h2>
-              <p class="sub-muted">Live comparison on identical lab demand using engine.js audit</p>
+              <h2>Benchmark Comparison</h2>
+              <p class="sub-muted">Live comparison on concluded equipment &amp; demand</p>
             </div>
           </div>
           <div id="benchmarkTable"></div>
@@ -209,7 +207,7 @@
     </section>
   </main>
 
-  <!-- Slide-over Private Memory, Voice & API Settings Drawer -->
+  <!-- Slide-over Private Memory, Equipment Catalog, Voice & API Settings Drawer -->
   <aside class="drawer glass" id="briefingDrawer" hidden>
     <div class="drawer-head">
       <div>
@@ -224,9 +222,9 @@
   <!-- Outage Modal -->
   <dialog class="glass-modal" id="outageDialog">
     <form id="outageForm" method="dialog">
-      <h3>Simulate Instrument Breakdown</h3>
-      <p class="sub-muted">Blocks an instrument and triggers immediate multi-agent renegotiation.</p>
-      <label>Instrument
+      <h3>Simulate Equipment Breakdown</h3>
+      <p class="sub-muted">Blocks a concluded shared resource and triggers immediate multi-agent renegotiation.</p>
+      <label>Concluded Resource
         <select id="outDevice"></select>
       </label>
       <label>Day
@@ -261,7 +259,7 @@
       </fieldset>
       <label class="preference">Accent
         <select name="accent">
-          <option value="auto">Match student</option>
+          <option value="auto">Match member</option>
           <option value="teal">Teal</option>
           <option value="blue">Ocean blue</option>
           <option value="violet">Violet</option>

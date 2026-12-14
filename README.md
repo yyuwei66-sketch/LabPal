@@ -1,39 +1,44 @@
-# LabPal · Multi-Agent Lab Scheduling Partner
+# LabPal · Multi-Agent Scheduling Partner
 
-**LabPal** pairs each university lab researcher with an isolated personal AI partner, while a deterministic **Agent-to-Agent Negotiation Protocol** resolves shared instrument clashes without exposing private chats or personal reasons.
+LabPal helps a team schedule work on shared equipment. Each member describes tasks and availability to a personal assistant. The assistants compare time slots, resolve conflicts and show the resulting schedule.
 
 ## Quick Start
 
-**[Open LabPal online](https://yyuwei66-sketch.github.io/LabPal/)**
+**[Open LabPal online](https://yyuwei66-sketch.github.io/LabPal/)** or open `index.html` locally in Edge or Chrome. Keep the project files together.
 
-The GitHub Pages demo runs scheduling and negotiation in your browser. Try it without an API key. Open **Appearance** in the top bar to choose System, Light or Dark, change the accent and set the interface font. Your browser remembers these preferences when local storage is available.
+1. Start with one member and an empty schedule. Describe a task in English, including the equipment, duration and preferred time. Review the assistant's summary before confirming.
+2. Select **+ Member** to add a teammate. Switch between members to enter their requests.
+3. Open **Negotiation** to review conflicts and **Calendar** to check the schedule.
 
-### Run the Node.js server locally
+To explore a worked example, select **Load Demo Preset** in an empty workspace. It loads three researchers with competing bookings. **Start Empty** clears the current workspace. The browser demo stores workspace data in memory, so refreshing starts a new workspace.
 
-Use the local server for server-side OpenRouter requests and cloud speech. Set `OPENROUTER_API_KEY` in your environment to enable OpenRouter. From the repository folder, run
+For a custom dataset, open **Memory → Import Custom Workspace Scenario (JSON)** and edit the example profiles.
+
+## Appearance
+
+Choose **Appearance** in the top bar. Select **System**, **Light** or **Dark**, then choose a font and accent. **Match member** follows the active member's color. Changes apply immediately. The browser remembers appearance preferences when local storage is available.
+
+## Browser and server modes
+
+GitHub Pages runs the scheduler and rule-based assistant in your browser without an API key. If you enter an OpenRouter key in **Memory**, the browser keeps it in session storage and sends model requests directly to OpenRouter. Charges apply to the key you provide.
+
+For server-side OpenRouter requests, set `OPENROUTER_API_KEY` in your environment. With Node.js installed, run the following command in the project folder.
 
 ```powershell
 node server.cjs
 ```
 
-Keep that terminal running and open `http://localhost:3000` on the same computer. For an offline demo, open `index.html` directly.
+Keep the terminal open and visit `http://localhost:3000` on that computer.
 
 ## Architecture
 
-- **[engine.js](engine.js)** — Hard chemistry lab constraint validator and half-hour slot scheduler across a two-week (10-weekday, 08:00–18:00) horizon.
-- **[agents.js](agents.js)** — Unified `AuraAgent` class instantiated once per student (**Aisha Rahman**, **Chen Wei Jie**, **Nurul Huda**). Enforces the **Human ↔ Agent Partner Protocol** (`Idle` → `Listening` → `Thinking` → `ReadBack` → `Negotiating`), private cost scoring, and the privacy filter (`sharePacket`).
-- **[negotiate.js](negotiate.js)** — **Agent ↔ Agent Protocol Referee** with strict no-free-text envelope validation, multi-round fairness credit bidding, Clash Explorer scenes, instrument pressure heatmap, and baseline benchmarks.
-- **[llm.cjs](llm.cjs)** — OpenRouter LLM bridge (`anthropic/claude-sonnet-5.5` with automatic model & offline fallback). Each LLM prompt receives **only** the active student's private memory.
-- **[server.cjs](server.cjs)** — Zero-dependency Node.js backend serving the UI and privacy-isolated `/api/*` endpoints.
-- **[index.html](index.html) / [style.css](style.css) / [app.js](app.js)** — Themeable 3-column **LabPal** interface featuring a 60fps Web Audio-reactive vibrating multi-ring orb and live voice waveform.
+- [agents.js](agents.js) manages member profiles, private notes and the scheduling details each assistant shares.
+- [engine.js](engine.js) checks time slots, equipment availability and task constraints.
+- [negotiate.js](negotiate.js) coordinates competing requests and records how conflicts were resolved.
+- [app.js](app.js) controls the views and browser workspace. [appearance.js](appearance.js) applies display preferences.
+- [server.cjs](server.cjs) serves the local app and calls [llm.cjs](llm.cjs) for model and speech requests.
 
-## Swapping in Real Chemistry Lab Profiles
-
-Open the **Briefing** (`📄 Briefing` or `⚙️ Memory`) drawer in the app and expand **Swap in Real XMUM Lab Profiles (JSON)**, or update `demoProfiles()` in `agents.js`.
-
-## Verification Suite
-
-Run all three automated verification scripts:
+## Verification
 
 ```powershell
 node check.cjs

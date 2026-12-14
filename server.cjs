@@ -1,6 +1,6 @@
-/* LabPal Backend Server (zero external npm dependencies).
-   Hosts the 3 isolated AuraAgent instances, Coordinator Referee, OpenRouter LLM
-   Partner Protocol bridge, and static dark-glass web UI. */
+/* LabPal Backend Server (zero external npm dependencies, domain-agnostic).
+   - Starts with 1 blank member ("Member 1") and an empty Public Equipment Catalog ([]).
+   - Dynamically grows members ("+ Member") and shared instruments as the LLM concludes them. */
 'use strict';
 
 const http = require('node:http');
@@ -21,21 +21,33 @@ const MIME = {
   '.jpg': 'image/jpeg'
 };
 
-function createWorkspaceState(initialProfiles = A.demoProfiles()) {
+function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
+  let isDemoPreset = JSON.stringify(initialProfiles) === JSON.stringify(A.demoProfiles());
   let agents = A.createAgents(initialProfiles);
   let outages = [];
-  let negotiation = N.runNegotiation(agents, { outages, commitToAgents: true, announceInChat: false });
+  let labStart = isDemoPreset ? '2026-12-14' : A.upcomingMondayIso();
+  let labName = isDemoPreset ? 'Shared Chemistry Lab' : '';
+  // Dynamic Public Equipment Catalog — starts 100% empty [] unless initialProfiles already contain tasks/skills!
+  let sharedDevices = A.collectDevices(agents.map(a => a.sharePacket()), outages);
+  let negotiation = N.runNegotiation(agents, { outages, sharedDevices, startDate: labStart, commitToAgents: true, announceInChat: false });
 
   function getAgent(agentId) {
     return agents.find(a => a.id === agentId) || agents[0];
   }
 
+  function syncSharedCatalog() {
+    sharedDevices = A.collectDevices(agents.map(a => a.sharePacket()), outages, sharedDevices);
+    for (const ag of agents) {
+      if (ag.profile.labName && !labName) labName = ag.profile.labName;
+    }
+  }
+
   function recompute(announceForAgentId = null) {
-    negotiation = N.runNegotiation(agents, { outages, commitToAgents: false });
+    syncSharedCatalog();
+    negotiation = N.runNegotiation(agents, { outages, sharedDevices, startDate: labStart, commitToAgents: false });
     let spokenSummary = '';
     for (const ag of agents) {
       const announce = ag.id === announceForAgentId;
-      // Extract per-task notes from clashScenes for crisp personal explanations
       const notes = {};
       for (const sc of negotiation.clashScenes) {
         if (sc.yielder === ag.id) {
@@ -57,16 +69,15 @@ function createWorkspaceState(initialProfiles = A.demoProfiles()) {
     return spokenSummary;
   }
 
-  // Initialize detailed notes on startup
   recompute(null);
 
   function buildClientState(viewerId) {
     const viewer = getAgent(viewerId);
+    const viewerState = viewer.getPrivateState();
     const directory = agents.map(a => a.getDirectoryCard());
     const nameById = Object.fromEntries(directory.map(d => [d.id, d.name]));
     const colorById = Object.fromEntries(directory.map(d => [d.id, d.theme.accent]));
 
-    // Public calendar contains ONLY who booked which instrument when — never private titles/reasons
     const publicCalendar = [];
     for (const ag of agents) {
       const pkt = ag.sharePacket();
@@ -89,14 +100,31 @@ function createWorkspaceState(initialProfiles = A.demoProfiles()) {
     publicCalendar.sort((a, b) => a.start - b.start);
 
     const currentProfilesSnapshot = agents.map(a => a.getPrivateState().profile);
+    const totalTasksCount = currentProfilesSnapshot.reduce((sum, p) => sum + p.tasks.length, 0);
+    const readyAgentsCount = currentProfilesSnapshot.filter(p => p.tasks.length > 0).length;
+
+    // 4-step workflow stage: 1=Intake, 2=LLM Concludes Resources, 3=Multi-Agent Negotiation, 4=Optimal Timetable
+    let workflowStage = 1;
+    if (viewerState.pendingProposal) workflowStage = 2;
+    else if (totalTasksCount > 0 && readyAgentsCount >= 2 && negotiation.initialClashesCount > 0) workflowStage = 4;
+    else if (totalTasksCount > 0 && readyAgentsCount >= 2) workflowStage = 4;
+    else if (totalTasksCount > 0) workflowStage = 3;
+
+    const formattedDates = E.dates({ start: labStart });
 
     return {
-      labStart: '2026-12-14',
-      devices: A.DEVICES,
+      labStart,
+      labName: labName || 'New Shared Workspace',
+      formattedDates,
+      isDemoPreset,
+      totalTasksCount,
+      readyAgentsCount,
+      workflowStage,
+      devices: [...sharedDevices], // empty [] until LLM concludes equipment!
       dayNames: A.DAY_NAMES,
       llm: LLM.getLlmStatus(),
       directory,
-      viewer: viewer.getPrivateState(), // ONLY the active student's private profile & chat!
+      viewer: viewerState,
       outages,
       publicCalendar,
       negotiation: {
@@ -116,18 +144,36 @@ function createWorkspaceState(initialProfiles = A.demoProfiles()) {
         rawLog: negotiation.rawLog,
         pressureMap: negotiation.pressureMap
       },
-      baselines: N.compareBaselines(currentProfilesSnapshot, outages)
+      baselines: N.compareBaselines(currentProfilesSnapshot, outages, sharedDevices)
     };
   }
 
   return {
     getAgent,
+    getSharedDevices: () => [...sharedDevices],
+    getLabName: () => labName,
     recompute,
     buildClientState,
+    registerDiscovered(devices = [], concludedLab = '') {
+      for (const d of devices) {
+        if (d && !sharedDevices.includes(d)) sharedDevices.push(d);
+      }
+      if (concludedLab) labName = concludedLab;
+    },
+    addMember() {
+      let nextNum = agents.length + 1;
+      while (agents.some(a => a.id === `agent_${nextNum}`)) nextNum++;
+      const newAg = new A.AuraAgent(A.createBlankProfile(nextNum));
+      agents.push(newAg);
+      recompute(null);
+      return buildClientState(newAg.id);
+    },
     pushOutage(outage) {
+      if (outage.device && !sharedDevices.includes(outage.device)) sharedDevices.push(outage.device);
       outages.push(outage);
     },
     addOutage(outage, viewerId) {
+      if (outage.device && !sharedDevices.includes(outage.device)) sharedDevices.push(outage.device);
       outages.push(outage);
       const summary = recompute(viewerId);
       return { summary, state: buildClientState(viewerId) };
@@ -143,21 +189,41 @@ function createWorkspaceState(initialProfiles = A.demoProfiles()) {
       return { summary, state: buildClientState(agentId) };
     },
     replaceProfiles(newProfiles, viewerId) {
-      if (!Array.isArray(newProfiles) || newProfiles.length < 2) {
-        throw Error('Provide an array of at least 2 student profiles.');
+      if (!Array.isArray(newProfiles) || newProfiles.length < 1) {
+        throw Error('Provide an array of at least 1 member profile.');
       }
       const testAgents = A.createAgents(newProfiles);
-      E.validate(A.labFromPackets(testAgents.map(a => a.sharePacket())));
+      const testDevs = A.collectDevices(testAgents.map(a => a.sharePacket()));
+      if (testDevs.length) {
+        E.validate(A.labFromPackets(testAgents.map(a => a.sharePacket()), labStart, [], testDevs));
+      }
+      isDemoPreset = false;
       agents = testAgents;
+      sharedDevices = testDevs;
+      labName = newProfiles.find(p => p.labName)?.labName || 'Custom Workspace';
       outages = [];
       recompute(null);
       return buildClientState(viewerId || agents[0].id);
     },
-    reset(viewerId) {
+    loadPreset(viewerId) {
+      isDemoPreset = true;
+      labStart = '2026-12-14';
+      labName = 'Shared Chemistry Lab';
       agents = A.createAgents(A.demoProfiles());
+      sharedDevices = [...A.DEVICES];
       outages = [];
       recompute(null);
-      return buildClientState(viewerId || 'agent_A');
+      return buildClientState(viewerId && agents.some(a => a.id === viewerId) ? viewerId : 'agent_A');
+    },
+    reset(viewerId) {
+      isDemoPreset = false;
+      labStart = A.upcomingMondayIso();
+      labName = '';
+      agents = A.createAgents(A.emptyProfiles());
+      sharedDevices = [];
+      outages = [];
+      recompute(null);
+      return buildClientState(agents[0].id);
     }
   };
 }
@@ -193,10 +259,13 @@ function createAppServer() {
     try {
       const url = new URL(req.url, 'http://localhost');
 
-      // --- API routes ---
       if (url.pathname === '/api/state' && req.method === 'GET') {
-        const viewerId = url.searchParams.get('agent') || 'agent_A';
+        const viewerId = url.searchParams.get('agent') || '';
         return sendJson(res, 200, store.buildClientState(viewerId));
+      }
+
+      if (url.pathname === '/api/member/add' && req.method === 'POST') {
+        return sendJson(res, 200, { state: store.addMember() });
       }
 
       if (url.pathname === '/api/consult' && req.method === 'POST') {
@@ -206,7 +275,13 @@ function createAppServer() {
         if (!text) return sendJson(res, 400, { error: 'Enter or speak a message first.' });
 
         const currentState = store.buildClientState(ag.id);
-        const parsed = await LLM.consultPartner(ag, text, currentState.negotiation.finalSlots);
+        const parsed = await LLM.consultPartner(
+          ag,
+          text,
+          currentState.negotiation.finalSlots,
+          store.getSharedDevices(),
+          store.getLabName()
+        );
         const consultation = ag.receiveConsultation(parsed, text);
         return sendJson(res, 200, {
           consultation,
@@ -219,7 +294,8 @@ function createAppServer() {
         const body = await readJsonBody(req);
         const ag = store.getAgent(body.agentId);
         if (body.accept) {
-          const confirmed = ag.confirmProposal();
+          const confirmed = ag.confirmProposal(store.getSharedDevices());
+          store.registerDiscovered(confirmed.discoveredDevices, confirmed.labName);
           for (const out of confirmed.outageRequests || []) {
             store.pushOutage(out);
           }
@@ -250,7 +326,8 @@ function createAppServer() {
       if (url.pathname === '/api/outage' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const ag = store.getAgent(body.agentId);
-        const device = A.DEVICES.find(d => d === body.device) || A.DEVICES[2];
+        const catalog = store.getSharedDevices();
+        const device = A.canonicalizeDevice(body.device || catalog[0] || 'Shared Equipment', catalog);
         const day = Math.max(0, Math.min(9, Number(body.day) || 1));
         const fromSlot = Math.max(0, Math.min(18, Number(body.fromSlot) || 0));
         const toSlot = Math.max(fromSlot + 2, Math.min(20, Number(body.toSlot) || 12));
@@ -274,7 +351,7 @@ function createAppServer() {
       if (url.pathname === '/api/apikey' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const status = LLM.setRuntimeApiKey(body.apiKey);
-        return sendJson(res, 200, { llm: status, state: store.buildClientState(body.agentId || 'agent_A') });
+        return sendJson(res, 200, { llm: status, state: store.buildClientState(body.agentId || '') });
       }
 
       if (url.pathname === '/api/tts' && req.method === 'POST') {
@@ -288,12 +365,16 @@ function createAppServer() {
         return res.end(mp3);
       }
 
-      if (url.pathname === '/api/reset' && req.method === 'POST') {
+      if (url.pathname === '/api/preset' && req.method === 'POST') {
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, { state: store.loadPreset(body.agentId) });
+      }
+
+      if ((url.pathname === '/api/reset' || url.pathname === '/api/empty') && req.method === 'POST') {
         const body = await readJsonBody(req);
         return sendJson(res, 200, { state: store.reset(body.agentId) });
       }
 
-      // --- Static files ---
       let rel = url.pathname === '/' ? '/index.html' : url.pathname;
       const safePath = path.normalize(path.join(__dirname, rel));
       if (!safePath.startsWith(__dirname) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {

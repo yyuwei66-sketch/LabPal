@@ -1,14 +1,83 @@
-/* LabPal AURA Agents: one unified AuraAgent architecture instantiated per student,
-   isolating private memory/chats, enforcing the Human-to-Agent Partner Protocol,
-   and exporting sanitized packets for Agent-to-Agent negotiation.
-   Slots follow engine.js: day 0-9, 20 half-hour slots per day from 08:00. */
+/* LabPal Unified Agent Architecture (Domain-Agnostic)
+   - Starts with zero pre-configured instruments, lab domain, or fixed member names.
+   - Dynamically registers shared instruments & member identity concluded by the LLM.
+   - Enforces the Human-to-Agent Partner Protocol (ReadBack gate) and Privacy Filter.
+   - Retains demoProfiles() for 1-click competition clash demonstration. */
 const LabAgents = (() => {
   const E = typeof LabEngine !== 'undefined' ? LabEngine : require('./engine.js');
   const at = (day, hh, mm = 0) => day * 20 + (hh - 8) * 2 + Math.round(mm / 30);
+
+  // Kept only for backward-compatible demoProfiles() & check-agents.cjs tests
   const DEVICES = ['Fume hood', 'Rotary evaporator', 'HPLC', 'UV-Vis spectrometer', 'NMR'];
   const DAY_NAMES = ['Mon W1', 'Tue W1', 'Wed W1', 'Thu W1', 'Fri W1', 'Mon W2', 'Tue W2', 'Wed W2', 'Thu W2', 'Fri W2'];
+  const MEMBER_THEMES = [
+    { accent: '#2dd4bf', secondary: '#38bdf8' },
+    { accent: '#a78bfa', secondary: '#c084fc' },
+    { accent: '#fbbf24', secondary: '#fb7185' },
+    { accent: '#38bdf8', secondary: '#818cf8' },
+    { accent: '#fb7185', secondary: '#f472b6' },
+    { accent: '#34d399', secondary: '#2dd4bf' }
+  ];
 
   const clone = x => JSON.parse(JSON.stringify(x));
+
+  function upcomingMondayIso() {
+    const d = new Date();
+    d.setHours(12, 0, 0, 0);
+    const dow = d.getDay(); // 0=Sun, 1=Mon...
+    const diff = dow === 1 ? 0 : dow === 0 ? 1 : 8 - dow;
+    d.setDate(d.getDate() + diff);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function initialsOf(name, fallback = 'M1') {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return fallback;
+    if (/^member\s+\d+$/i.test(name)) return 'M' + parts[1];
+    return parts.slice(0, 2).map(w => w[0].toUpperCase()).join('');
+  }
+
+  /* Canonicalize an LLM-concluded equipment name against the Dynamic Public Equipment Catalog
+     so synonyms across members (e.g. "PCR machine" vs "PCR Thermal Cycler") map to one resource. */
+  function canonicalizeDevice(rawName, existingCatalog = []) {
+    let cleaned = String(rawName || '').trim()
+      .replace(/^(?:the|a|an|our|shared|lab)\s+/i, '')
+      .replace(/\s+/g, ' ');
+    if (!cleaned) return null;
+
+    const norm = s => s.toLowerCase()
+      .replace(/\b(machine|instrument|system|rig|unit|device|station|apparatus|equipment|thermal cycler|spectrometer|cluster|server|node)\b/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .map(w => w.length >= 5 ? w.replace(/(?:ing|ers?|ors?|ies|y)$/, '').replace(/t$/, m => m) : w)
+      .map(w => w.replace(/tt$/, 't').replace(/nn$/, 'n').replace(/pp$/, 'p'))
+      .join(' ')
+      .trim();
+    const targetNorm = norm(cleaned) || cleaned.toLowerCase();
+
+    // 1. Exact case-insensitive match in catalog
+    for (const existing of existingCatalog) {
+      if (existing.toLowerCase() === cleaned.toLowerCase()) return existing;
+    }
+    // 2. Normalized core-term match (e.g. "PCR machine" <-> "PCR", "3D print rig" <-> "3D Printer")
+    for (const existing of existingCatalog) {
+      const exNorm = norm(existing);
+      if (exNorm && targetNorm && (exNorm === targetNorm || (exNorm.length >= 3 && targetNorm.includes(exNorm)) || (targetNorm.length >= 3 && exNorm.includes(targetNorm)))) {
+        return existing;
+      }
+    }
+
+    // 3. Brand-new instrument: preserve standard uppercase acronyms, title-case general words
+    const ACRONYMS = new Set(['hplc', 'nmr', 'pcr', 'qpcr', 'gc-ms', 'lc-ms', 'xrd', 'sem', 'tem', 'ftir', 'uv-vis', 'gpu', 'tpu', 'cnc', 'afm', 'epr', 'icp-ms', 'dsc', 'tga', '3d']);
+    const formatted = cleaned.split(' ').map(word => {
+      const low = word.toLowerCase();
+      if (ACRONYMS.has(low)) return low === 'uv-vis' ? 'UV-Vis' : low.toUpperCase();
+      if (/^[A-Z0-9-]{2,}$/.test(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    }).join(' ');
+    return formatted;
+  }
 
   function formatSlot(slot, duration = 0) {
     if (slot === undefined || slot === null) return 'Unscheduled';
@@ -20,11 +89,43 @@ const LabAgents = (() => {
       : `${dayLabel} · ${E.at(s)}`;
   }
 
-  /* ---------- Private profiles (one per student instance) ---------- */
+  /* Create a 100% blank, domain-agnostic member profile */
+  function createBlankProfile(index = 1) {
+    const palette = MEMBER_THEMES[(index - 1) % MEMBER_THEMES.length];
+    const name = `Member ${index}`;
+    return {
+      id: `agent_${index}`,
+      name,
+      role: 'Researcher',
+      labName: '',
+      credits: 10,
+      theme: { accent: palette.accent, secondary: palette.secondary, initials: `M${index}` },
+      skills: [], // dynamically populated as LLM concludes instruments
+      privateNotes: [],
+      chat: [
+        {
+          role: 'agent',
+          text: `Hi! Nothing is pre-set yet. Tell me your name or lab (optional), which shared equipment or resources you need, how long each step takes, and any busy hours or deadlines—I will conclude your setup and coordinate your schedule.`,
+          ts: Date.now(),
+          kind: 'greeting'
+        }
+      ],
+      unavailable: [],
+      preferences: { noBefore: null, finishBy: null, note: 'Flexible hours' },
+      tasks: []
+    };
+  }
+
+  /* Default general startup: starts with Member 1 blank (team grows via "+ Member", instruments via LLM) */
+  function emptyProfiles() {
+    return [createBlankProfile(1)];
+  }
+
+  /* Optional 1-click 3-student clash demonstration preset */
   function demoProfiles() {
     return [
       {
-        id: 'agent_A', name: 'Aisha Rahman', role: 'PhD, year 3', credits: 10,
+        id: 'agent_A', name: 'Aisha Rahman', role: 'PhD, year 3', labName: 'Shared Chemistry Lab', credits: 10,
         theme: { accent: '#2dd4bf', secondary: '#38bdf8', initials: 'AR' },
         skills: ['Fume hood', 'Rotary evaporator', 'HPLC', 'NMR'],
         privateNotes: ['Supervisor wants thesis chapter 3 data before the 19th.', 'Feels burnt out, prefers to finish by 17:00.'],
@@ -44,7 +145,7 @@ const LabAgents = (() => {
         ]
       },
       {
-        id: 'agent_W', name: 'Chen Wei Jie', role: 'Master\'s, year 1', credits: 10,
+        id: 'agent_W', name: 'Chen Wei Jie', role: 'Master\'s, year 1', labName: 'Shared Chemistry Lab', credits: 10,
         theme: { accent: '#a78bfa', secondary: '#c084fc', initials: 'CW' },
         skills: ['Fume hood', 'HPLC', 'UV-Vis spectrometer'],
         privateNotes: ['Catalyst sample degrades about 48 hours after preparation.', 'Already failed this prep once last month.'],
@@ -63,7 +164,7 @@ const LabAgents = (() => {
         ]
       },
       {
-        id: 'agent_N', name: 'Nurul Huda', role: 'Undergraduate, final-year project', credits: 10,
+        id: 'agent_N', name: 'Nurul Huda', role: 'Undergraduate, final-year project', labName: 'Shared Chemistry Lab', credits: 10,
         theme: { accent: '#fbbf24', secondary: '#fb7185', initials: 'NH' },
         skills: ['Fume hood', 'UV-Vis spectrometer', 'NMR'],
         privateNotes: ['Has lectures every weekday morning except Friday.', 'Part-time job on Thursday evenings.'],
@@ -97,10 +198,11 @@ const LabAgents = (() => {
   }
 
   function sharePacket(profile) {
+    const usedDevices = [...new Set([...(profile.skills || []), ...profile.tasks.map(t => t.device)])];
     return {
       agent: profile.id,
-      skills: [...profile.skills],
-      windows: freeWindows(profile), // free windows only; private reasons stripped
+      skills: usedDevices,
+      windows: freeWindows(profile),
       requests: profile.tasks.map(t => ({
         id: t.id, device: t.device, duration: t.duration, attendance: t.attendance,
         deps: [...t.deps], preferred: t.preferred, deadline: t.deadline,
@@ -110,12 +212,32 @@ const LabAgents = (() => {
     };
   }
 
-  /* ---------- Coordinator helpers: build engine lab from sanitized packets ---------- */
-  function labFromPackets(packets, start = '2026-12-14', outages = []) {
+  /* Derive the active equipment catalog strictly from packets & outages (no hardcoded fallback unless empty legacy call) */
+  function collectDevices(packets, outages = [], catalog = []) {
+    const set = new Set(catalog);
+    for (const p of packets) {
+      for (const s of p.skills || []) if (s) set.add(s);
+      for (const r of p.requests || []) if (r.device) set.add(r.device);
+    }
+    for (const o of outages || []) if (o.device) set.add(o.device);
+    return [...set];
+  }
+
+  function labFromPackets(packets, start = upcomingMondayIso(), outages = [], explicitDevices = null) {
+    const derived = explicitDevices ? [...explicitDevices] : collectDevices(packets, outages);
+    // Only fall back to DEVICES if callers like check-agents.cjs pass packets expecting non-empty validation
+    const devices = derived.length ? derived : [...DEVICES];
     return {
-      name: 'Shared chemistry lab', start, now: 0, devices: [...DEVICES],
+      name: 'Shared workspace',
+      start,
+      now: 0,
+      devices,
       outages: clone(outages),
-      people: packets.map(p => ({ name: p.agent, skills: p.skills, windows: p.windows })),
+      people: packets.map(p => ({
+        name: p.agent,
+        skills: [...new Set([...(p.skills || []), ...p.requests.map(r => r.device)])].filter(d => devices.includes(d)),
+        windows: p.windows
+      })),
       tasks: packets.flatMap(p => p.requests.map(r => ({
         id: r.id, sample: p.agent, title: r.id, device: r.device, person: p.agent,
         duration: r.duration, attendance: r.attendance, deps: r.deps
@@ -123,8 +245,12 @@ const LabAgents = (() => {
     };
   }
 
-  function soloDraft(packet, outages = []) {
-    const lab = labFromPackets([packet], '2026-12-14', outages);
+  function soloDraft(packet, outages = [], explicitDevices = null) {
+    if (!packet.requests.length) {
+      return { slots: Object.create(null), reasons: Object.create(null), errors: [] };
+    }
+    const devs = collectDevices([packet], outages, explicitDevices || []);
+    const lab = labFromPackets([packet], upcomingMondayIso(), outages, devs);
     const preferred = Object.fromEntries(packet.requests.map(r => [r.id, r.preferred]));
     return E.schedule(lab, preferred);
   }
@@ -165,7 +291,6 @@ const LabAgents = (() => {
     return { packets, drafts, slots, clashes: findClashes(packets, slots), misses: deadlineMisses(packets, slots) };
   }
 
-  /* ---------- Time parsing helpers for Partner Protocol items ---------- */
   function parseHalfHour(hhmm, fallback = 0) {
     if (typeof hhmm === 'number' && Number.isInteger(hhmm)) return Math.max(0, Math.min(20, hhmm));
     const m = String(hhmm || '').match(/^(\d{1,2})(?::(\d{2}))?$/);
@@ -174,31 +299,32 @@ const LabAgents = (() => {
     return Math.max(0, Math.min(20, (h - 8) * 2 + (min >= 30 ? 1 : 0)));
   }
 
-  /* ---------- Unified Personal Agent Class (instantiated once per student) ---------- */
+  /* ---------- Unified Personal Agent Class ---------- */
   class AuraAgent {
     constructor(profile) {
       this.profile = clone(profile);
       this.baseCredits = this.profile.credits ?? 10;
-      this.state = 'Idle'; // Idle | Listening | Thinking | ReadBack | Negotiating | Reporting
+      this.state = 'Idle';
       this.pendingProposal = null;
-      this.explanations = {}; // taskId -> personal plain-English explanation
+      this.explanations = {};
     }
 
     get id() { return this.profile.id; }
 
-    /* Public directory metadata safe to display in student switcher & meeting avatars */
     getDirectoryCard() {
+      const theme = clone(this.profile.theme || { accent: '#2dd4bf', secondary: '#38bdf8', initials: initialsOf(this.profile.name) });
+      theme.initials = initialsOf(this.profile.name, theme.initials);
       return {
         id: this.profile.id,
         name: this.profile.name,
         role: this.profile.role,
+        labName: this.profile.labName || '',
         credits: this.profile.credits,
-        theme: clone(this.profile.theme || { accent: '#2dd4bf', secondary: '#818cf8', initials: this.profile.name.slice(0, 2).toUpperCase() }),
+        theme,
         taskCount: this.profile.tasks.length
       };
     }
 
-    /* Full private state — ONLY returned when authenticated/selected as THIS student */
     getPrivateState() {
       return {
         profile: clone(this.profile),
@@ -214,7 +340,6 @@ const LabAgents = (() => {
       return pkt;
     }
 
-    /* Partner Protocol Step 1: Receive LLM/parser structured result, gate via ReadBack */
     receiveConsultation(parsed, userUtterance) {
       const nowTs = Date.now();
       if (userUtterance && String(userUtterance).trim()) {
@@ -222,7 +347,7 @@ const LabAgents = (() => {
       }
       const intent = parsed.intent || 'chat';
       const items = Array.isArray(parsed.items) ? parsed.items : [];
-      const readback = parsed.readback || parsed.clarify || 'Tell me what you would like to adjust in your lab schedule.';
+      const readback = parsed.readback || parsed.clarify || 'Tell me what shared equipment, durations, or constraints you have.';
 
       if (parsed.clarify || !items.length || intent === 'ask' || intent === 'chat') {
         this.state = 'Idle';
@@ -251,28 +376,38 @@ const LabAgents = (() => {
       return { state: this.state, requiresConfirm: true, reply: readback, proposal: clone(this.pendingProposal) };
     }
 
-    /* Partner Protocol Step 2a: Student confirms ReadBack -> update private memory */
-    confirmProposal() {
+    /* Confirm ReadBack -> update private memory & register newly concluded devices into `sharedCatalog` */
+    confirmProposal(sharedCatalog = []) {
       if (!this.pendingProposal) {
-        return { applied: [], state: this.state, outageRequests: [] };
+        return { applied: [], state: this.state, outageRequests: [], discoveredDevices: [], labName: '' };
       }
       const applied = [];
       const outageRequests = [];
+      const discoveredDevices = [];
+      let concludedLabName = '';
+      let lastAddedTaskId = this.profile.tasks.length
+        ? this.profile.tasks[this.profile.tasks.length - 1].id
+        : null;
+
       for (const item of this.pendingProposal.items) {
-        const res = this._applyItem(item);
+        const res = this._applyItem(item, lastAddedTaskId, [...sharedCatalog, ...discoveredDevices]);
+        if (res.newTaskId) lastAddedTaskId = res.newTaskId;
+        if (res.device && !sharedCatalog.includes(res.device) && !discoveredDevices.includes(res.device)) {
+          discoveredDevices.push(res.device);
+        }
+        if (res.labName) concludedLabName = res.labName;
         if (res.summary) applied.push(res.summary);
         if (res.outage) outageRequests.push(res.outage);
       }
       this.pendingProposal = null;
       this.state = 'Negotiating';
-      return { applied, state: this.state, outageRequests };
+      return { applied, state: this.state, outageRequests, discoveredDevices, labName: concludedLabName };
     }
 
-    /* Partner Protocol Step 2b: Student taps Edit / Cancel */
     discardProposal() {
       this.pendingProposal = null;
       this.state = 'Idle';
-      const msg = 'No problem — I discarded that draft. Tell me how you want it changed.';
+      const msg = 'No problem — I discarded that draft. Tell me how you want it adjusted.';
       this.profile.chat.push({ role: 'agent', text: msg, ts: Date.now(), kind: 'discard' });
       return { state: this.state, reply: msg };
     }
@@ -283,7 +418,8 @@ const LabAgents = (() => {
         if (exact) return exact;
       }
       if (item.device) {
-        const byDev = this.profile.tasks.find(t => t.device.toLowerCase().includes(String(item.device).toLowerCase()));
+        const q = String(item.device).toLowerCase();
+        const byDev = this.profile.tasks.find(t => t.device.toLowerCase().includes(q) || q.includes(t.device.toLowerCase()));
         if (byDev) return byDev;
       }
       if (item.title) {
@@ -294,9 +430,23 @@ const LabAgents = (() => {
       return this.profile.tasks[this.profile.tasks.length - 1] || null;
     }
 
-    _applyItem(item) {
+    _applyItem(item, prevTaskId = null, catalog = []) {
       const p = this.profile;
       const day = Number.isInteger(item.day) ? Math.max(0, Math.min(9, item.day)) : 0;
+
+      if (item.kind === 'identity') {
+        if (item.name && String(item.name).trim()) {
+          p.name = String(item.name).trim();
+          p.theme = p.theme || { accent: '#2dd4bf', secondary: '#38bdf8' };
+          p.theme.initials = initialsOf(p.name);
+        }
+        if (item.role && String(item.role).trim()) p.role = String(item.role).trim();
+        if (item.lab_name && String(item.lab_name).trim()) p.labName = String(item.lab_name).trim();
+        return {
+          labName: p.labName,
+          summary: `Updated profile identity (${p.name}${p.role ? ` · ${p.role}` : ''})`
+        };
+      }
 
       if (item.kind === 'unavailable') {
         const start = parseHalfHour(item.from ?? item.start, 0);
@@ -346,23 +496,34 @@ const LabAgents = (() => {
       }
 
       if (item.kind === 'add_task' || item.kind === 'repeat') {
-        const prefix = p.id.replace('agent_', '') || 'T';
+        const rawPrefix = p.id.replace('agent_', '');
+        const prefix = /^[A-Za-z]/.test(rawPrefix) ? rawPrefix : 'M' + rawPrefix + '_';
         let idx = p.tasks.length + 1;
         while (p.tasks.some(x => x.id === prefix + idx)) idx++;
         const base = item.kind === 'repeat' ? this._findTargetTask(item) : null;
-        const device = DEVICES.find(d => d.toLowerCase().includes(String(item.device || base?.device || '').toLowerCase()))
-          || p.skills[0] || DEVICES[0];
+
+        // Conclude device dynamically from LLM/user input — NO hardcoded chemistry fallback!
+        const device = canonicalizeDevice(item.device || base?.device || item.title || 'Shared Workstation', catalog) || 'Shared Workstation';
         if (!p.skills.includes(device)) p.skills.push(device);
+
         const durHours = Number(item.hours) || (base ? base.duration / 2 : 2);
-        const duration = Math.max(2, Math.min(16, Math.round(durHours * 2)));
+        const duration = Math.max(1, Math.min(18, Math.round(durHours * 2)));
         const prefSlot = day * 20 + Math.min(20 - duration, parseHalfHour(item.from ?? '09:00', 2));
+
+        const explicitDeps = Array.isArray(item.deps)
+          ? item.deps.filter(id => p.tasks.some(x => x.id === id))
+          : [];
+        const autoChainDeps = (!explicitDeps.length && item.seqAfterPrev && prevTaskId && p.tasks.some(x => x.id === prevTaskId))
+          ? [prevTaskId]
+          : explicitDeps;
+
         const newTask = {
           id: prefix + idx,
-          title: item.title || (base ? `Repeat: ${base.title}` : `${device} experiment`),
+          title: item.title || (base ? `Repeat: ${base.title}` : `${device} session`),
           device,
           duration,
-          attendance: item.attendance === 'edges' || (base?.attendance === 'edges') ? 'edges' : 'full',
-          deps: base ? [base.id] : (item.deps || []),
+          attendance: item.attendance === 'edges' || base?.attendance === 'edges' ? 'edges' : 'full',
+          deps: base ? [base.id] : autoChainDeps,
           preferred: prefSlot,
           flexibility: item.hard ? 0.25 : 0.55,
           hard: !!item.hard
@@ -372,24 +533,29 @@ const LabAgents = (() => {
           newTask.deadline = dDay * 20 + parseHalfHour(item.by.time ?? '18:00', 20);
         }
         p.tasks.push(newTask);
-        if (item.private_reason) p.privateNotes.push(item.private_reason);
-        return { summary: `Added ${newTask.id} (${newTask.title}, ${duration / 2}h on ${device})` };
+        if (item.private_reason && !p.privateNotes.includes(item.private_reason)) p.privateNotes.push(item.private_reason);
+        return {
+          newTaskId: newTask.id,
+          device,
+          summary: `Added ${newTask.id} (${newTask.title}, ${duration / 2}h on ${device}${newTask.deps.length ? ` after ${newTask.deps.join(',')}` : ''})`
+        };
       }
 
       if (item.kind === 'cancel') {
         const t = this._findTargetTask(item);
-        if (!t || p.tasks.length <= 1) return { summary: 'Kept minimum task list intact' };
+        if (!t) return { summary: 'No matching task found to cancel' };
         p.tasks = p.tasks.filter(x => x.id !== t.id);
         for (const other of p.tasks) other.deps = other.deps.filter(d => d !== t.id);
         return { summary: `Cancelled ${t.id} (${t.title})` };
       }
 
       if (item.kind === 'outage') {
-        const device = DEVICES.find(d => d.toLowerCase().includes(String(item.device || 'HPLC').toLowerCase())) || 'HPLC';
+        const device = canonicalizeDevice(item.device || catalog[0] || 'Shared Equipment', catalog);
         const start = day * 20 + parseHalfHour(item.from ?? '08:00', 0);
         const end = day * 20 + Math.max((start % 20) + 2, parseHalfHour(item.to ?? '18:00', 20));
         return {
-          summary: `Reported lab outage on ${device} (${formatSlot(start, end - start)})`,
+          device,
+          summary: `Reported outage on ${device} (${formatSlot(start, end - start)})`,
           outage: { device, start, end }
         };
       }
@@ -398,8 +564,6 @@ const LabAgents = (() => {
     }
 
     /* ---------- Agent-to-Agent Private Evaluation Functions ---------- */
-
-    /* Score a full assignment of THIS agent's tasks using private preferences & deadlines */
     scoreAssignment(mySlots) {
       let cost = 0;
       const prefs = this.profile.preferences || {};
@@ -412,24 +576,20 @@ const LabAgents = (() => {
           cost += 45 + (end - t.deadline) * 2;
         }
         const preferred = t.preferred ?? s;
-        const stiffness = 1.35 - (t.flexibility ?? 0.5); // lower flexibility => higher move penalty
+        const stiffness = 1.35 - (t.flexibility ?? 0.5);
         cost += (Math.abs(s - preferred) / 2) * stiffness;
         const tod = s % E.perDay;
-        if (prefs.noBefore !== null && prefs.noBefore !== undefined && tod < prefs.noBefore) {
-          cost += 5;
-        }
-        if (prefs.finishBy !== null && prefs.finishBy !== undefined && tod + t.duration > prefs.finishBy) {
-          cost += 4;
-        }
+        if (prefs.noBefore !== null && prefs.noBefore !== undefined && tod < prefs.noBefore) cost += 5;
+        if (prefs.finishBy !== null && prefs.finishBy !== undefined && tod + t.duration > prefs.finishBy) cost += 4;
       }
       return Math.round(cost * 100) / 100;
     }
 
-    /* Find the best chain-valid assignment for THIS student when `forcedMap` locks specific task slots
-       and `occupiedOutages` blocks slots already held by other agents or lab outages. */
     planChain(forcedMap = {}, occupiedOutages = []) {
       const packet = this.sharePacket();
-      const lab = labFromPackets([packet], '2026-12-14', occupiedOutages);
+      if (!packet.requests.length) return { slots: {}, cost: 0 };
+      const devs = collectDevices([packet], occupiedOutages);
+      const lab = labFromPackets([packet], upcomingMondayIso(), occupiedOutages, devs);
       for (const [tid, fixedSlot] of Object.entries(forcedMap)) {
         const task = lab.tasks.find(x => x.id === tid);
         if (task) task.fixed = fixedSlot;
@@ -446,8 +606,6 @@ const LabAgents = (() => {
       }
     }
 
-    /* Search all valid alternative start slots for `taskId` avoiding `blockedOutages`,
-       returning the lowest-cost chain-valid alternative (and top runners-up for Clash Explorer). */
     findAlternatives(taskId, currentMySlots, blockedOutages = []) {
       const target = this.profile.tasks.find(t => t.id === taskId);
       if (!target) return { best: null, candidates: [] };
@@ -460,7 +618,6 @@ const LabAgents = (() => {
         if (blockedOutages.some(o => o.device === target.device && s < o.end && o.start < s + target.duration)) continue;
 
         const forced = { [taskId]: s };
-        // Keep earlier non-dependent tasks anchored when possible to minimize unnecessary churn
         for (const t of this.profile.tasks) {
           if (t.id !== taskId && !this._dependsOn(t.id, taskId) && !this._dependsOn(taskId, t.id) && currentMySlots[t.id] !== undefined) {
             const cur = currentMySlots[t.id];
@@ -496,7 +653,6 @@ const LabAgents = (() => {
       return t.deps.includes(taskB) || t.deps.some(d => this._dependsOn(d, taskB, seen));
     }
 
-    /* Step 3 of Partner Protocol: Record personal plain-English reasons after negotiation commits */
     recordOutcome(soloSlots, finalSlots, creditDelta, taskNotes = {}, announceInChat = false) {
       this.profile.credits = this.baseCredits + creditDelta;
       this.explanations = {};
@@ -508,7 +664,7 @@ const LabAgents = (() => {
         if (after === undefined) {
           this.explanations[t.id] = 'Could not fit within available windows and deadlines — escalated for review.';
         } else if (before !== after) {
-          const note = taskNotes[t.id] || 'Shifted during multi-agent coordination to keep all lab bookings clash-free.';
+          const note = taskNotes[t.id] || 'Shifted during multi-agent coordination to keep all bookings clash-free.';
           this.explanations[t.id] = note;
           movedLines.push(`${t.title} moved to ${formatSlot(after, t.duration)} (${note})`);
         } else {
@@ -517,13 +673,13 @@ const LabAgents = (() => {
       }
 
       this.state = 'Idle';
-      if (announceInChat) {
+      if (announceInChat && this.profile.tasks.length) {
         const creditText = creditDelta > 0 ? `You earned +${creditDelta} fairness credit${creditDelta > 1 ? 's' : ''}.`
           : creditDelta < 0 ? `Spent ${Math.abs(creditDelta)} fairness credit${Math.abs(creditDelta) > 1 ? 's' : ''} to lock priority slots.`
           : 'Your credit balance stayed neutral.';
         const summary = movedLines.length
-          ? `Negotiation complete (0 clashes). ${movedLines.join(' ')} ${creditText}`
-          : `Negotiation complete (0 clashes). All ${this.profile.tasks.length} of your bookings stayed in your preferred slots. ${creditText}`;
+          ? `Schedule synced (0 clashes). ${movedLines.join(' ')} ${creditText}`
+          : `Schedule synced (0 clashes). All ${this.profile.tasks.length} of your steps locked into your preferred slots. ${creditText}`;
         this.profile.chat.push({ role: 'agent', text: summary, ts: Date.now(), kind: 'report' });
         return summary;
       }
@@ -531,12 +687,13 @@ const LabAgents = (() => {
     }
   }
 
-  function createAgents(profiles = demoProfiles()) {
+  function createAgents(profiles = emptyProfiles()) {
     return profiles.map(p => new AuraAgent(p));
   }
 
   return {
-    DEVICES, DAY_NAMES, at, formatSlot, demoProfiles, freeWindows, sharePacket,
+    DEVICES, DAY_NAMES, at, upcomingMondayIso, canonicalizeDevice, collectDevices,
+    formatSlot, createBlankProfile, emptyProfiles, demoProfiles, freeWindows, sharePacket,
     labFromPackets, soloDraft, findClashes, deadlineMisses, beforeNegotiation,
     AuraAgent, createAgents
   };

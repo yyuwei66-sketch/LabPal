@@ -75,7 +75,81 @@ body {
   border-radius: 999px;
   max-width: 1440px;
   width: 100%;
-  margin: 0 auto 16px;
+  margin: 0 auto 10px;
+}
+
+/* 4-Step Live Workflow Bar */
+.workflow-bar {
+  position: relative;
+  z-index: 9;
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto 14px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.wf-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+  transition: color 0.2s ease;
+}
+.wf-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(var(--ink), 0.06);
+  color: var(--text-sub);
+  border: 1px solid rgba(var(--ink), 0.1);
+}
+.wf-step.done { color: light-dark(#37475d, #cbd5e1); }
+.wf-step.done .wf-num {
+  background: rgba(52, 211, 153, 0.18);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: light-dark(#00684b, #6ee7b7);
+}
+.wf-step.active { color: light-dark(#142438, #ffffff); font-weight: 600; }
+.wf-step.active .wf-num {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: light-dark(#075985, #7dd3fc);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+}
+.wf-meta {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(var(--ink), 0.06);
+  color: var(--text-sub);
+  font-weight: 400;
+}
+.wf-arrow { color: rgba(var(--ink), 0.18); font-size: 12px; }
+
+.add-mem-chip {
+  border: 1px dashed rgba(var(--ink), 0.22);
+  background: transparent;
+  color: var(--text-sub);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.add-mem-chip:hover {
+  color: light-dark(#142438, #fff);
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(56, 189, 248, 0.12);
 }
 
 .topbar-left, .topbar-right {
@@ -134,6 +208,12 @@ body {
   cursor: pointer;
 }
 .top-action-btn:hover { background: rgba(var(--ink), 0.13); }
+.top-action-btn.preset-pill {
+  border-color: rgba(56, 189, 248, 0.38);
+  background: rgba(56, 189, 248, 0.14);
+  color: light-dark(#124d73, #e0f2fe);
+}
+.top-action-btn.preset-pill:hover { background: rgba(56, 189, 248, 0.24); }
 
 .voice-out-btn {
   border: 1px solid rgba(var(--ink), 0.12);
@@ -207,8 +287,8 @@ body {
   grid-template-columns: 0.95fr 1.3fr 0.95fr;
   gap: 18px;
   align-items: stretch;
-  height: calc(100vh - 104px);
-  min-height: 600px;
+  height: calc(100vh - 148px);
+  min-height: 580px;
 }
 
 .card {
@@ -357,6 +437,7 @@ body {
 
 .hero-top-row {
   width: 100%;
+  min-height: 8px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -445,8 +526,8 @@ body {
 }
 
 #orbCanvas {
-  width: 215px;
-  height: 215px;
+  width: 176px;
+  height: 176px;
   transition: width 0.36s cubic-bezier(0.22, 1, 0.36, 1), height 0.36s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -475,8 +556,8 @@ body {
 }
 #waveCanvas {
   width: 100%;
-  max-width: 360px;
-  height: 44px;
+  max-width: 340px;
+  height: 34px;
 }
 
 /* COMPACT CONVERSATION STATE: Circle shrinks smoothly into a live-vibrating top avatar bar */
@@ -518,18 +599,34 @@ body {
   gap: 14px;
 }
 
-/* In Hero Mode (before chatting), center the quiet prompt cleanly at the bottom */
+/* In Hero Mode (before chatting), use safe auto-margin centering so top lines never clip */
 .col-center:not(.compact) .chat-feed {
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
 }
 .hero-greeting {
   text-align: center;
   color: var(--text-sub);
   font-size: 13px;
-  line-height: 1.5;
-  max-width: 340px;
+  line-height: 1.48;
+  max-width: 390px;
   margin: 0;
+}
+
+.intake-Wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin: auto 0;
+  padding: 4px 0;
+}
+
+.empty-line {
+  color: var(--text-dim);
+  font-size: 13px;
+  text-align: center;
+  margin: 36px 0;
 }
 
 .msg-user {
@@ -605,7 +702,7 @@ body {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  opacity: 0.22;
+  opacity: 0;
   transition: opacity 0.25s ease;
 }
 .center-ask.vibrating .bar-wave {
@@ -1022,11 +1119,23 @@ button, input, textarea, select { font-family: inherit; }
   cursor: pointer;
   border-radius: 999px;
 }
+@media (max-width: 1200px) {
+  .topbar, .workflow-bar { border-radius: 20px; }
+  .wf-arrow { display: none; }
+}
+@media (min-width: 721px) and (max-width: 1040px) {
+  .workflow-bar { display: grid; grid-template-columns: 1fr 1fr; }
+}
 @media (max-width: 720px) {
   body { padding: 10px; }
   .topbar { padding: 12px; }
   .seg-tabs { width: 100%; gap: 0; }
   .seg-btn { flex: 1; padding: 8px 3px; font-size: 12px; }
-  .topbar-right { gap: 6px; }
+  .topbar-right { gap: 6px; width: 100%; }
+  .top-action-btn { padding: 6px 7px; }
+  .workflow-bar { border-radius: 20px; padding: 12px; }
+  .wf-step { width: 100%; }
+  .wf-meta { margin-left: auto; }
+  .col-center { order: -1; min-height: 460px; }
   .student-switcher { width: 100%; }
 }

@@ -76,12 +76,14 @@ const LabNegotiate = (() => {
     return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
-  /* Compute 5-day Week-1 + 5-day Week-2 instrument pressure heatmap (% busy per day) */
-  function buildPressureMap(sharedLab, slots) {
+  /* Compute 5-day Week-1 + 5-day Week-2 equipment pressure heatmap strictly over dynamically concluded devices */
+  function buildPressureMap(sharedLab, slots, activeDevices = null) {
+    const devList = activeDevices || sharedLab?.devices || [];
     const grid = {};
-    for (const dev of A.DEVICES) {
+    for (const dev of devList) {
       grid[dev] = Array.from({ length: E.days }, () => 0);
     }
+    if (!sharedLab || !devList.length) return grid;
     for (const t of sharedLab.tasks) {
       const s = slots[t.id];
       if (s === undefined) continue;
@@ -348,9 +350,15 @@ const LabNegotiate = (() => {
       });
     }
 
-    // Final hard rule verification through engine.js
-    const sharedLab = A.labFromPackets(packets, '2026-12-14', outages);
-    const auditErrors = E.audit(sharedLab, currentSlots);
+    // Final hard rule verification through engine.js using ONLY dynamically concluded devices
+    const dynamicDevices = A.collectDevices(packets, outages, options.sharedDevices || []);
+    const totalRequests = packets.reduce((sum, p) => sum + p.requests.length, 0);
+    let auditErrors = [];
+    let sharedLab = null;
+    if (totalRequests > 0 && dynamicDevices.length > 0) {
+      sharedLab = A.labFromPackets(packets, options.startDate || A.upcomingMondayIso(), outages, dynamicDevices);
+      auditErrors = E.audit(sharedLab, currentSlots);
+    }
     const remainingClashes = A.findClashes(packets, currentSlots);
     const missedDeadlines = A.deadlineMisses(packets, currentSlots);
 
@@ -394,16 +402,20 @@ const LabNegotiate = (() => {
       creditDelta,
       finalCredits: liveCredits,
       clashScenes,
-      timeline,
-      rawLog,
-      pressureMap: buildPressureMap(sharedLab, currentSlots)
+      timeline: totalRequests > 0 ? timeline : [],
+      rawLog: totalRequests > 0 ? rawLog : [],
+      devices: dynamicDevices,
+      pressureMap: buildPressureMap(sharedLab, currentSlots, dynamicDevices)
     };
   }
 
-  /* Compare 3 methods on the exact same profiles for competition judges */
-  function compareBaselines(profiles = A.demoProfiles(), outages = []) {
+  /* Compare 4 methods dynamically on whatever equipment & tasks the LLM concluded */
+  function compareBaselines(profiles = A.demoProfiles(), outages = [], sharedDevices = []) {
     const packets = profiles.map(A.sharePacket);
-    const sharedLab = A.labFromPackets(packets, '2026-12-14', outages);
+    const totalRequests = packets.reduce((sum, p) => sum + p.requests.length, 0);
+    const dynamicDevices = A.collectDevices(packets, outages, sharedDevices);
+    if (!totalRequests || !dynamicDevices.length) return null;
+    const sharedLab = A.labFromPackets(packets, A.upcomingMondayIso(), outages, dynamicDevices);
 
     // 1. Uncoordinated solo drafts
     const solo = A.beforeNegotiation(profiles, outages);
