@@ -668,8 +668,12 @@ body {
   color: light-dark(#24364c, #e2e8f0);
   word-break: break-word;
 }
+#editDialog { width: min(470px, 92vw); }
+#editRequest { font-size: 15px; line-height: 1.5; resize: vertical; padding: 12px; }
+#editStatus { color: var(--text-sub); font-size: 13px; }
 .confirm-inline {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 10px;
 }
@@ -1139,3 +1143,5 @@ button, input, textarea, select { font-family: inherit; }
   .col-center { order: -1; min-height: 460px; }
   .student-switcher { width: 100%; }
 }
+
+#scheduleWarning { text-align:center; font-weight:600; padding:6px; color:light-dark(#a12d13,#ffbd99); }

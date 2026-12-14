@@ -156,7 +156,7 @@ function detectDay(text) {
   const week2 = /next week|week\s*2/.test(lower) ? 5 : 0;
   if (/\bmonday|\bmon\b|day\s*1\b/.test(lower)) return 0 + week2;
   if (/\btuesday|\btue(?:s)?\b|day\s*2\b/.test(lower)) return 1 + week2;
-  if (/\bwednesday|\bwed\b|once the\b|day\s*3\b/.test(lower)) return 2 + week2;
+  if (/\bwednesday|\bwed\b|day\s*3\b/.test(lower)) return 2 + week2;
   if (/\bthursday|\bthu(?:r|rs)?\b|day\s*4\b/.test(lower)) return 3 + week2;
   if (/\bfriday|\bfri\b|day\s*5\b/.test(lower)) return 4 + week2;
   return null;
@@ -174,37 +174,10 @@ function detectAllDays(text) {
   const days = [];
   if (/\bmonday|\bmon\b|day\s*1\b/.test(lower)) days.push(0 + w2);
   if (/\btuesday|\btue(?:s)?\b|day\s*2\b/.test(lower)) days.push(1 + w2);
-  if (/\bwednesday|\bwed\b|once the\b|day\s*3\b/.test(lower)) days.push(2 + w2);
+  if (/\bwednesday|\bwed\b|day\s*3\b/.test(lower)) days.push(2 + w2);
   if (/\bthursday|\bthu(?:r|rs)?\b|day\s*4\b/.test(lower)) days.push(3 + w2);
   if (/\bfriday|\bfri\b|day\s*5\b/.test(lower)) days.push(4 + w2);
   return days;
-}
-
-function detectHours(text) {
-  const lower = text.toLowerCase();
-  const range = lower.match(/(\d{1,2})(?::(00|30))?\s*(?:am|pm)?\s*(?:to|until|-|–)\s*(\d{1,2})(?::(00|30))?\s*(?:am|pm)?/);
-  if (range) {
-    let h1 = Number(range[1]), h2 = Number(range[3]);
-    if (h1 >= 1 && h1 <= 6) h1 += 12;
-    if (h2 >= 1 && h2 <= 6) h2 += 12;
-    if (h2 <= h1 && h2 < 12) h2 += 12;
-    return {
-      from: `${String(Math.max(8, Math.min(17, h1))).padStart(2, '0')}:${range[2] || '00'}`,
-      to: `${String(Math.max(9, Math.min(18, h2))).padStart(2, '0')}:${range[4] || '00'}`
-    };
-  }
-  if (/morning/.test(lower) && !/afternoon/.test(lower)) return { from: '08:00', to: '12:00' };
-  if (/afternoon/.test(lower) && !/morning/.test(lower)) return { from: '13:00', to: '18:00' };
-  if (/all day|whole day/.test(lower)) return { from: '08:00', to: '18:00' };
-  const single = lower.match(/(?:at|from|after|by)\s*(\d{1,2})(?::(00|30))?\s*(am|pm)?/);
-  if (single) {
-    let h = Number(single[1]);
-    if (single[3] === 'pm' && h < 12) h += 12;
-    if (!single[3] && h >= 1 && h <= 6) h += 12;
-    h = Math.max(8, Math.min(17, h));
-    return { from: `${String(h).padStart(2, '0')}:${single[2] || '00'}`, to: `${String(Math.min(18, h + 2)).padStart(2, '0')}:00` };
-  }
-  return { from: '08:00', to: '12:00' };
 }
 
 const STOP_DEVICE_TRAIL = /\s+(?:on|for|at|from|by|before|until|due|in|this|next|every|monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri|morning|afternoon|evening|week|\d).*$/i;
@@ -253,7 +226,7 @@ function extractOpenDevice(clause, sharedDevices = []) {
 /* Extract user name, role, or lab/workspace domain if introduced in conversation */
 function extractIdentity(text) {
   const out = {};
-  const nameMatch = text.match(/(?:my name is|i am|i'm|this is)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=\s*(?:,|\.|and\b|from\b|in\b|a\b|an\b|$))/);
+  const nameMatch = text.match(/(?:[Mm]y name is|[Ii] am|[Ii]'m|[Tt]his is)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=\s*(?:,|\.|and\b|from\b|in\b|a\b|an\b|$))/);
   if (nameMatch && !/^(?:busy|free|unavailable|ready|here|looking|asking|booking|working|planning)$/i.test(nameMatch[1])) {
     out.name = nameMatch[1].trim();
   }
@@ -316,7 +289,7 @@ function parseMultiClauseIntake(text, profile, sharedDevices = []) {
     const cl = c.text;
     const lower = cl.toLowerCase();
     const days = detectAllDays(cl);
-    const hours = detectHours(cl);
+    const hours = A.detectHours(cl);
     const dev = extractOpenDevice(cl, liveCatalog);
 
     if (/\b(class|classes|lecture|lectures|teach|teaching|ta\b|doctor|appointment|meeting|busy|unavailable|can't|cannot|no lab|part-time)\b/.test(lower) && !dev) {
@@ -331,9 +304,9 @@ function parseMultiClauseIntake(text, profile, sharedDevices = []) {
     const durMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)/);
     if (dev) {
       if (!liveCatalog.includes(dev)) liveCatalog.push(dev);
-      const hrs = durMatch ? Math.max(0.5, Math.min(9, Number(durMatch[1]))) : 2;
+      const hrs = durMatch ? Number(durMatch[1]) : 2;
       const dlMatch = lower.match(/\b(?:by|before|until|due|expires?|degrades?)\s+(?:on\s+)?(monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri)/);
-      const dlDay = dlMatch ? detectDay(dlMatch[1]) : null;
+      const dlDay = dlMatch ? detectDay(dlMatch[1] + (/next week|week\s*2/.test(lower) ? ' week 2' : '')) : null;
       let prefDay = days.find(d => d !== dlDay);
       if (prefDay === undefined) {
         prefDay = (days.length && !dlMatch) ? days[0] : Math.min(9, c.seq ? taskCursorDay + 1 : taskCursorDay);
@@ -353,7 +326,7 @@ function parseMultiClauseIntake(text, profile, sharedDevices = []) {
         seqAfterPrev: c.seq,
         private_reason: cl
       };
-      if (dlDay !== null) item.by = { day: Math.max(prefDay, dlDay), time: '18:00' };
+      if (dlDay !== null) item.by = { day: dlDay, time: '18:00' };
       items.push(item);
       descriptions.push(
         `reserve ${hrs}h on ${dev} (${c.seq ? 'sequenced after previous step, ' : ''}target ${A.DAY_NAMES[prefDay]} ${startFrom}${item.by ? `, deadline ${A.DAY_NAMES[item.by.day]} 18:00` : ''})`
@@ -387,9 +360,9 @@ function describeChainContext(task, profile, currentSlots) {
   }
   const next = profile.tasks.find(x => x.deps?.includes(task.id));
   if (next && currentSlots[next.id] !== undefined) {
-    parts.push(`keeping you on track for ${next.title} (${A.formatSlot(currentSlots[next.id], next.duration)})`);
+    parts.push(`next step: ${next.title} (${A.formatSlot(currentSlots[next.id], next.duration)})`);
   } else if (task.deadline !== undefined) {
-    parts.push(`finishing ahead of your ${A.formatSlot(task.deadline)} ${task.hard ? 'hard ' : ''}deadline`);
+    parts.push(`${task.hard ? 'hard ' : ''}deadline at ${A.formatSlot(task.deadline)}`);
   }
   return parts.join(', ');
 }
@@ -399,12 +372,14 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
   const lower = text.toLowerCase();
   const priv = agent.getPrivateState();
   const p = priv.profile;
-  const first = p.name.split(' ')[0];
+  const first = A.memberLabel(p.name);
   const day = detectDay(text);
-  const hours = detectHours(text);
   const dev = extractOpenDevice(text, sharedDevices);
   const taskMatch = p.tasks.find(t => lower.includes(t.id.toLowerCase()))
     || (dev ? p.tasks.find(t => t.device.toLowerCase() === dev.toLowerCase()) : null);
+
+  const change = A.localChange(p, text, dev, currentSlots);
+  if (change) return change;
 
   // 1. Questions about schedule, day breakdown, or movement reasons
   const looksLikeQuestion =
@@ -412,7 +387,7 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
     /^(what|when|why|how|which|where|who|show|tell|check|list|give|explain)\b/.test(lower) ||
     /\b(want to know|what i have|what do i have|do i have|my schedule|my timetable|am i free|what's on|whats on|plan for)\b/.test(lower);
 
-  if (looksLikeQuestion && !/\b(can i move|can we move|please move|swap|block|cancel|redo|repeat)\b/.test(lower)) {
+  if (looksLikeQuestion && !/^(?:can|could|will) (?:i|you|we) (?:book|reserve|schedule|use)\b/.test(lower) && !/\b(can i move|can we move|please move|swap|block|cancel|redo|repeat)\b/.test(lower)) {
     if (!p.tasks.length && day === null) {
       return {
         intent: 'ask', items: [],
@@ -425,11 +400,11 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
       const movedTask = taskMatch
         || p.tasks.find(x => (priv.explanations[x.id] || '').toLowerCase().includes('credit') || (priv.explanations[x.id] || '').toLowerCase().includes('shifted'))
         || p.tasks[0];
-      const reason = priv.explanations[movedTask.id] || 'It stayed in your first-choice slot with zero conflicts.';
+      const reason = priv.explanations[movedTask.id] || 'No reason was recorded.';
       const chain = describeChainContext(movedTask, p, currentSlots);
       return {
         intent: 'ask', items: [],
-        readback: `Here is what happened with ${movedTask.title} (${movedTask.id}), ${first}: it is scheduled on ${movedTask.device} for ${A.formatSlot(currentSlots[movedTask.id], movedTask.duration)}. ${reason}${chain ? `, ${chain}` : ''}. You hold ${p.credits} fairness credits if you want to bid for another slot.`,
+        readback: `Here is what happened with ${movedTask.title} (${movedTask.id}), ${first}: ${movedTask.device} — ${A.formatSlot(currentSlots[movedTask.id], movedTask.duration)}. ${reason}${chain ? `, ${chain}` : ''}. You hold ${p.credits} fairness credits.`,
         confidence: 0.95, clarify: null, source: 'local'
       };
     }
@@ -458,11 +433,11 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
       return { intent: 'ask', items: [], readback: sentences.join(' '), confidence: 0.96, clarify: null, source: 'local' };
     }
 
-    const upcoming = p.tasks.filter(t => currentSlots[t.id] !== undefined).sort((a, b) => currentSlots[a.id] - currentSlots[b.id]);
+    const upcoming = [...p.tasks].sort((a, b) => (currentSlots[a.id] ?? Infinity) - (currentSlots[b.id] ?? Infinity));
     const walkthrough = upcoming.map(t => `${t.title} on ${t.device} (${A.formatSlot(currentSlots[t.id], t.duration)})`).join('; then ');
     return {
       intent: 'ask', items: [],
-      readback: `Here is your negotiated schedule, ${first}: ${walkthrough}. Every dependency and deadline is met with 0 clashes, and your balance is ${p.credits} fairness credits.`,
+      readback: `Here is your negotiated schedule, ${first}: ${walkthrough}. Your balance is ${p.credits} fairness credits.`,
       confidence: 0.95, clarify: null, source: 'local'
     };
   }
@@ -470,6 +445,7 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
   // 2. Equipment outage / breakdown
   if (/\b(outage|broken|down|maintenance)\b/.test(lower) && dev) {
     const d = day ?? 1;
+    const hours = A.detectHours(text);
     return {
       intent: 'outage',
       items: [{ kind: 'outage', device: dev, day: d, from: hours.from, to: hours.to }],
@@ -485,7 +461,7 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
     return {
       intent: multi.items.some(x => x.kind === 'add_task') ? 'add_task' : 'add_constraint',
       items: multi.items,
-      readback: `I concluded ${multi.items.length} update${multi.items.length > 1 ? 's' : ''} from your message: ${numbered}. Private reasons remain strictly on your side while concluded resource names register in the shared equipment catalog. Confirm to apply and coordinate?`,
+      readback: `Draft: ${numbered}. Confirm to apply?`,
       confidence: 0.94, clarify: null, source: 'local'
     };
   }
@@ -502,46 +478,12 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
     };
   }
 
-  // 5. Repeat / Move / Deadline on existing task
-  if (/\b(repeat|redo|failed|again)\b/.test(lower) && p.tasks.length) {
-    const target = taskMatch || p.tasks[0];
-    const d = day ?? 1;
-    return {
-      intent: 'repeat',
-      items: [{ kind: 'repeat', task: target.id, device: target.device, day: d, from: hours.from, private_reason: text }],
-      readback: `I prepared a ${target.duration / 2}-hour repeat of ${target.title} (${target.id}) on ${target.device}, targeting ${A.DAY_NAMES[d]} around ${hours.from}. Confirm to negotiate this slot?`,
-      confidence: 0.91, clarify: null, source: 'local'
-    };
-  }
-
-  if (/\b(expire|expires|degrade|degrades|deadline|must finish|due)\b/.test(lower) && p.tasks.length) {
-    const target = taskMatch || p.tasks[p.tasks.length - 1];
-    const d = day ?? 2;
-    return {
-      intent: 'add_constraint',
-      items: [{ kind: 'deadline', task: target.id, by: { day: d, time: '18:00' }, hard: true, private_reason: text }],
-      readback: `I will set a hard deadline on ${target.title} (${target.id}) to finish by ${A.DAY_NAMES[d]} 18:00 (keeping your personal reason private). Confirm?`,
-      confidence: 0.94, clarify: null, source: 'local'
-    };
-  }
-
-  if (/\b(move|instead|swap|shift|change to)\b/.test(lower) && p.tasks.length) {
-    const target = taskMatch || p.tasks[0];
-    const d = day ?? 3;
-    return {
-      intent: 'object',
-      items: [{ kind: 'object', task: target.id, day: d, from: hours.from, private_reason: text }],
-      readback: `I can reopen ${target.title} (${target.id}) on ${target.device} and bid for ${A.DAY_NAMES[d]} starting around ${hours.from}. Confirm to start the trade?`,
-      confidence: 0.91, clarify: null, source: 'local'
-    };
-  }
-
   return {
     intent: 'chat',
     items: [],
     readback: p.tasks.length === 0
       ? `Tell me your name or workspace (optional), which shared instruments or equipment you need to use, how many hours each session takes, and any unavailable times or deadlines—I will conclude the resources automatically.`
-      : `I am tracking your ${p.tasks.length} scheduled step${p.tasks.length > 1 ? 's' : ''} and ${p.credits} fairness credits. Ask about any day or tell me any new resource booking, busy block, or deadline.`,
+      : `I am tracking your ${p.tasks.length} requested step${p.tasks.length > 1 ? 's' : ''} and ${p.credits} fairness credits. Ask about any day or tell me any new resource booking, busy block, or deadline.`,
     confidence: 0.9, clarify: null, source: 'local'
   };
 }

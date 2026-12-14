@@ -36,6 +36,7 @@
 
   <!-- 4-Step Live Workflow Bar -->
   <section class="workflow-bar glass" id="workflowBar" aria-label="Multi-agent scheduling workflow"></section>
+  <div id="scheduleWarning" role="status" hidden></div>
 
   <main class="workspace">
     <!-- VIEW 1: OVERVIEW -->
@@ -107,7 +108,7 @@
             <p class="sub-muted" id="agendaSub">No bookings yet</p>
           </div>
           <div class="mini-toggle" id="overviewPlanToggle" role="group" aria-label="Before or after negotiation" hidden>
-            <button type="button" class="tiny-btn active" data-planmode="after">Optimal</button>
+            <button type="button" class="tiny-btn active" data-planmode="after">Coordinated</button>
             <button type="button" class="tiny-btn" data-planmode="before">Solo</button>
           </div>
         </div>
@@ -220,6 +221,20 @@
   </aside>
 
   <!-- Outage Modal -->
+  <dialog class="glass-modal" id="editDialog" aria-labelledby="editTitle">
+    <form id="editForm">
+      <h3 id="editTitle">Edit request</h3>
+      <label>Original request
+        <textarea id="editRequest" class="drawer-input" rows="5" required autofocus></textarea>
+      </label>
+      <p id="editStatus" role="status">Review the updated draft before confirming.</p>
+      <div class="modal-actions">
+        <button type="button" class="btn-ghost" id="cancelEdit">Cancel</button>
+        <button type="submit" class="btn-accent" id="reviewEdit">Review changes</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="glass-modal" id="outageDialog">
     <form id="outageForm" method="dialog">
       <h3>Simulate Equipment Breakdown</h3>

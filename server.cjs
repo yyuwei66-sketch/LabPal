@@ -51,7 +51,7 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
       const notes = {};
       for (const sc of negotiation.clashScenes) {
         if (sc.yielder === ag.id) {
-          const winnerName = agents.find(x => x.id === sc.winner)?.getDirectoryCard().name.split(' ')[0] || sc.winner;
+          const winnerName = A.memberLabel(agents.find(x => x.id === sc.winner)?.profile.name || sc.winner);
           notes[sc.yieldTask] = `${winnerName}'s agent won ${sc.device} (${sc.reasonCode.replace(/_/g, ' ').toLowerCase()}; +${sc.bid} credit${sc.bid !== 1 ? 's' : ''})`;
         } else if (sc.winner === ag.id) {
           notes[sc.winTask] = `Secured contested ${sc.device} slot (${sc.bid ? `-${sc.bid} credit${sc.bid !== 1 ? 's' : ''}` : 'priority held'})`;
@@ -62,7 +62,7 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
         negotiation.finalSlots,
         negotiation.creditDelta[ag.id] || 0,
         notes,
-        announce
+        announce, negotiation
       );
       if (announce) spokenSummary = msg;
     }
@@ -189,17 +189,10 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
       return { summary, state: buildClientState(agentId) };
     },
     replaceProfiles(newProfiles, viewerId) {
-      if (!Array.isArray(newProfiles) || newProfiles.length < 1) {
-        throw Error('Provide an array of at least 1 member profile.');
-      }
-      const testAgents = A.createAgents(newProfiles);
-      const testDevs = A.collectDevices(testAgents.map(a => a.sharePacket()));
-      if (testDevs.length) {
-        E.validate(A.labFromPackets(testAgents.map(a => a.sharePacket()), labStart, [], testDevs));
-      }
+      const next = A.prepareProfiles(newProfiles, labStart);
       isDemoPreset = false;
-      agents = testAgents;
-      sharedDevices = testDevs;
+      agents = next.agents;
+      sharedDevices = next.devices;
       labName = newProfiles.find(p => p.labName)?.labName || 'Custom Workspace';
       outages = [];
       recompute(null);
@@ -282,7 +275,7 @@ function createAppServer() {
           store.getSharedDevices(),
           store.getLabName()
         );
-        const consultation = ag.receiveConsultation(parsed, text);
+        const consultation = ag.receiveConsultation(parsed, text, body.revisionOf);
         return sendJson(res, 200, {
           consultation,
           parsedSource: parsed.source,
@@ -293,6 +286,7 @@ function createAppServer() {
       if (url.pathname === '/api/confirm' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const ag = store.getAgent(body.agentId);
+        ag.checkDraft(body.proposalId);
         if (body.accept) {
           const confirmed = ag.confirmProposal(store.getSharedDevices());
           store.registerDiscovered(confirmed.discoveredDevices, confirmed.labName);
@@ -328,9 +322,11 @@ function createAppServer() {
         const ag = store.getAgent(body.agentId);
         const catalog = store.getSharedDevices();
         const device = A.canonicalizeDevice(body.device || catalog[0] || 'Shared Equipment', catalog);
-        const day = Math.max(0, Math.min(9, Number(body.day) || 1));
-        const fromSlot = Math.max(0, Math.min(18, Number(body.fromSlot) || 0));
-        const toSlot = Math.max(fromSlot + 2, Math.min(20, Number(body.toSlot) || 12));
+        const { day, fromSlot, toSlot } = body;
+        if (![day, fromSlot, toSlot].every(Number.isInteger) || day < 0 || day > 9 ||
+            fromSlot < 0 || toSlot > 20 || toSlot <= fromSlot) {
+          return sendJson(res, 400, { error: 'Invalid outage day or time range.' });
+        }
         const outage = { device, start: day * 20 + fromSlot, end: day * 20 + toSlot };
         const result = store.addOutage(outage, ag.id);
         return sendJson(res, 200, { spokenSummary: result.summary, state: result.state });

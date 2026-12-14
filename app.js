@@ -100,13 +100,13 @@
         const notes = {};
         for (const sc of neg.clashScenes) {
           if (sc.yielder === ag.id) {
-            const winnerName = agents.find(x => x.id === sc.winner)?.getDirectoryCard().name.split(' ')[0] || sc.winner;
+            const winnerName = A.memberLabel(agents.find(x => x.id === sc.winner)?.profile.name || sc.winner);
             notes[sc.yieldTask] = `${winnerName}'s agent won ${sc.device} (${sc.reasonCode.replace(/_/g, ' ').toLowerCase()}; +${sc.bid} credit${sc.bid !== 1 ? 's' : ''})`;
           } else if (sc.winner === ag.id) {
             notes[sc.winTask] = `Secured contested ${sc.device} slot (${sc.bid ? `-${sc.bid} credit${sc.bid !== 1 ? 's' : ''}` : 'priority held'})`;
           }
         }
-        const msg = ag.recordOutcome(neg.soloSlotsByAgent[ag.id], neg.finalSlots, neg.creditDelta[ag.id] || 0, notes, ag.id === announceId);
+        const msg = ag.recordOutcome(neg.soloSlotsByAgent[ag.id], neg.finalSlots, neg.creditDelta[ag.id] || 0, notes, ag.id === announceId, neg);
         if (ag.id === announceId) spoken = msg;
       }
       return spoken;
@@ -121,27 +121,10 @@
       const out = [];
       if (/\bmon/.test(l)) out.push(0 + w2);
       if (/\btue/.test(l)) out.push(1 + w2);
-      if (/\bwed|once the/.test(l)) out.push(2 + w2);
+      if (/\bwed/.test(l)) out.push(2 + w2);
       if (/\bthu/.test(l)) out.push(3 + w2);
       if (/\bfri/.test(l)) out.push(4 + w2);
       return out;
-    }
-
-    function detectHoursInClause(str) {
-      const l = str.toLowerCase();
-      const range = l.match(/(\d{1,2})(?::(00|30))?\s*(?:am|pm)?\s*(?:to|until|-|–)\s*(\d{1,2})(?::(00|30))?\s*(?:am|pm)?/);
-      if (range) {
-        let h1 = Number(range[1]), h2 = Number(range[3]);
-        if (h1 >= 1 && h1 <= 6) h1 += 12;
-        if (h2 >= 1 && h2 <= 6) h2 += 12;
-        if (h2 <= h1 && h2 < 12) h2 += 12;
-        return {
-          from: `${String(Math.max(8, Math.min(17, h1))).padStart(2, '0')}:${range[2] || '00'}`,
-          to: `${String(Math.max(9, Math.min(18, h2))).padStart(2, '0')}:${range[4] || '00'}`
-        };
-      }
-      if (/afternoon/.test(l) && !/morning/.test(l)) return { from: '13:00', to: '18:00' };
-      return { from: '08:00', to: '12:00' };
     }
 
     const STOP_TRAIL = /\s+(?:on|for|at|from|by|before|until|due|in|this|next|every|monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri|morning|afternoon|evening|week|\d).*$/i;
@@ -174,7 +157,7 @@
 
     function extractIdentityBrowser(text) {
       const out = {};
-      const nm = text.match(/(?:my name is|i am|i'm|this is)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=\s*(?:,|\.|and\b|from\b|in\b|a\b|an\b|$))/);
+      const nm = text.match(/(?:[Mm]y name is|[Ii] am|[Ii]'m|[Tt]his is)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=\s*(?:,|\.|and\b|from\b|in\b|a\b|an\b|$))/);
       if (nm && !/^(?:busy|free|unavailable|ready|here|looking|asking|booking|working|planning)$/i.test(nm[1])) out.name = nm[1].trim();
       const rm = text.match(/\b((?:year[- ]\d+\s+)?(?:phd|doctoral|master'?s|undergrad(?:uate)?|postdoc|final[- ]year|robotics|biology|chemistry|physics|ai|engineering)\s*(?:student|researcher|candidate|engineer|lead)?)\b/i);
       if (rm && rm[1].trim().length >= 3) out.role = rm[1].trim().replace(/^./, c => c.toUpperCase());
@@ -208,7 +191,7 @@
       for (const c of clauses) {
         const cl = c.text, l = cl.toLowerCase();
         const days = detectDaysInClause(cl);
-        const hrsRange = detectHoursInClause(cl);
+        const hrsRange = A.detectHours(cl);
         const dev = extractOpenDeviceBrowser(cl, liveCat);
 
         if (/\b(class|classes|lecture|lectures|teach|teaching|ta\b|doctor|appointment|meeting|busy|unavailable|can't|cannot|no lab)\b/.test(l) && !dev) {
@@ -221,9 +204,9 @@
         const durMatch = l.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)/);
         if (dev) {
           if (!liveCat.includes(dev)) liveCat.push(dev);
-          const hrs = durMatch ? Math.max(0.5, Math.min(9, Number(durMatch[1]))) : 2;
+          const hrs = durMatch ? Number(durMatch[1]) : 2;
           const dlMatch = l.match(/\b(?:by|before|until|due|expires?|degrades?)\s+(?:on\s+)?(monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri)/);
-          const dlDay = dlMatch ? (detectDaysInClause(dlMatch[1])[0] ?? null) : null;
+          const dlDay = dlMatch ? (detectDaysInClause(dlMatch[1] + (/next week|week\s*2/.test(l) ? ' week 2' : ''))[0] ?? null) : null;
           let prefDay = days.find(d => d !== dlDay);
           if (prefDay === undefined) prefDay = (days.length && !dlMatch) ? days[0] : Math.min(9, c.seq ? cursorDay + 1 : cursorDay);
           cursorDay = prefDay;
@@ -231,7 +214,7 @@
           const title = (purpose && !/^\d/.test(purpose[1])) ? purpose[1].trim().replace(/^./, x => x.toUpperCase()) : `${dev} session`;
           const hard = Boolean(dlDay !== null || /\b(must|urgent|hard|expire|degrade|deadline)\b/.test(l));
           const item = { kind: 'add_task', title, device: dev, hours: hrs, day: prefDay, from: hrsRange.from, hard, seqAfterPrev: c.seq, private_reason: cl };
-          if (dlDay !== null) item.by = { day: Math.max(prefDay, dlDay), time: '18:00' };
+          if (dlDay !== null) item.by = { day: dlDay, time: '18:00' };
           items.push(item);
           descriptions.push(`reserve ${hrs}h on ${dev} (${c.seq ? 'after previous step, ' : ''}target ${A.DAY_NAMES[prefDay]} ${hrsRange.from}${item.by ? `, deadline ${A.DAY_NAMES[item.by.day]} 18:00` : ''})`);
         }
@@ -243,16 +226,17 @@
       const lower = String(text || '').trim().toLowerCase();
       const priv = ag.getPrivateState();
       const p = priv.profile;
-      const first = p.name.split(' ')[0];
+      const first = A.memberLabel(p.name);
       const days = detectDaysInClause(text);
       const dayIdx = days.length ? days[0] : null;
-      const hrsRange = detectHoursInClause(text);
       const dev = extractOpenDeviceBrowser(text, sharedDevices);
       const task = p.tasks.find(t => lower.includes(t.id.toLowerCase())) || (dev ? p.tasks.find(t => t.device === dev) : null) || p.tasks[0];
 
-      const isQuestion = /\?$/.test(lower) || /^(what|when|why|how|which|where|who|show|tell|check|list|explain)\b/.test(lower) || /\b(want to know|what i have|what do i have|do i have|schedule|timetable|plan for)\b/.test(lower);
-      if (isQuestion && !/\b(can i move|please move|swap|block|cancel|redo|repeat)\b/.test(lower)) {
-        if (!p.tasks.length) {
+      const change = A.localChange(p, text, dev, slots);
+      if (change) return change;
+      const isQuestion = /\?$/.test(lower) || /^(what|when|why|how|which|where|who|show|tell|check|list|explain)\b/.test(lower) || /\b(want to know|what i have|what do i have|do i have|my schedule|my timetable|plan for)\b/.test(lower);
+      if (isQuestion && !/^(?:can|could|will) (?:i|you|we) (?:book|reserve|schedule|use)\b/.test(lower) && !/\b(can i move|please move|swap|block|cancel|redo|repeat)\b/.test(lower)) {
+        if (!p.tasks.length && dayIdx === null) {
           return {
             intent: 'ask', items: [],
             readback: `Nothing is scheduled yet, ${first}, because we start with zero pre-set assumptions. Tell me which shared equipment or resources you need, how many hours each session takes, and any busy times or deadlines.`,
@@ -260,10 +244,10 @@
           };
         }
         if (/\b(why|reason|moved|shifted|clash|credit)\b/.test(lower) && task) {
-          const mt = p.tasks.find(x => (priv.explanations[x.id] || '').toLowerCase().includes('credit')) || task;
+          const mt = task;
           return {
             intent: 'ask', items: [],
-            readback: `Here is the breakdown for ${mt.title} (${mt.id}), ${first}: it is booked on ${mt.device} for ${A.formatSlot(slots[mt.id], mt.duration)}. ${priv.explanations[mt.id] || 'It stayed in your preferred slot.'} You hold ${p.credits} fairness credits.`,
+            readback: `Here is the breakdown for ${mt.title} (${mt.id}), ${first}: ${mt.device} — ${A.formatSlot(slots[mt.id], mt.duration)}. ${priv.explanations[mt.id] || 'No reason was recorded.'} You hold ${p.credits} fairness credits.`,
             confidence: 0.95
           };
         }
@@ -276,10 +260,10 @@
             : 'No shared equipment runs are scheduled on that day.';
           return { intent: 'ask', items: [], readback: `Looking at ${A.DAY_NAMES[dayIdx]}, ${first}: ${blockTxt} ${runTxt}`, confidence: 0.95 };
         }
-        const all = p.tasks.filter(t => slots[t.id] !== undefined).sort((a, b) => slots[a.id] - slots[b.id]);
+        const all = [...p.tasks].sort((a, b) => (slots[a.id] ?? Infinity) - (slots[b.id] ?? Infinity));
         return {
           intent: 'ask', items: [],
-          readback: `Here is your negotiated schedule, ${first}: ${all.map(t => `${t.title} on ${t.device} (${A.formatSlot(slots[t.id], t.duration)})`).join('; then ')}. All dependencies and deadlines pass with 0 clashes, and you hold ${p.credits} fairness credits.`,
+          readback: `Here is your negotiated schedule, ${first}: ${all.map(t => `${t.title} on ${t.device} (${A.formatSlot(slots[t.id], t.duration)})`).join('; then ')}. ${A.scheduleIssues(neg) || 'No current conflicts reported'}. You hold ${p.credits} fairness credits.`,
           confidence: 0.95
         };
       }
@@ -289,7 +273,7 @@
         return {
           intent: compound.items.some(x => x.kind === 'add_task') ? 'add_task' : 'add_constraint',
           items: compound.items,
-          readback: `I concluded ${compound.items.length} update${compound.items.length > 1 ? 's' : ''} from your message: ${compound.descriptions.map((d, i) => `(${i + 1}) ${d}`).join('; ')}. Private reasons stay on your device while concluded resource names register in the shared equipment catalog. Confirm to apply?`,
+          readback: `Draft: ${compound.descriptions.join('; ')}. Confirm to apply?`,
           confidence: 0.94
         };
       }
@@ -301,20 +285,11 @@
         };
       }
 
-      if (/\b(move|instead|swap|shift)\b/.test(lower) && task) {
-        const d = dayIdx ?? 3;
-        return {
-          intent: 'object',
-          items: [{ kind: 'object', task: task.id, day: d, from: hrsRange.from, private_reason: text }],
-          readback: `I can reopen ${task.title} (${task.id}) on ${task.device} and bid for ${A.DAY_NAMES[d]} around ${hrsRange.from}. Confirm?`,
-          confidence: 0.91
-        };
-      }
       return {
         intent: 'chat', items: [],
         readback: p.tasks.length === 0
           ? 'Tell me your name or workspace (optional), which shared instruments or equipment you need, how many hours each session takes, and any busy times or deadlines—I will conclude the resources automatically.'
-          : `I am tracking your ${p.tasks.length} scheduled step${p.tasks.length > 1 ? 's' : ''} and ${p.credits} fairness credits. Ask about any day or tell me any new resource booking or constraint.`,
+          : `I am tracking your ${p.tasks.length} requested step${p.tasks.length > 1 ? 's' : ''} and ${p.credits} fairness credits. Ask about any day or tell me any new resource booking or constraint.`,
         confidence: 0.9
       };
     }
@@ -409,6 +384,7 @@
 
     return {
       getState: id => snapshot(id),
+      negotiate: id => ({ spokenSummary: recompute(id), state: snapshot(id) }),
       addMember() {
         let nextNum = agents.length + 1;
         while (agents.some(a => a.id === `agent_${nextNum}`)) nextNum++;
@@ -417,14 +393,15 @@
         recompute(null);
         return { state: snapshot(newAg.id) };
       },
-      async consult(id, text) {
+      async consult(id, text, revisionOf) {
         const ag = agents.find(a => a.id === id) || agents[0];
         const parsed = await browserOpenRouterConsult(ag, text, neg.finalSlots);
-        const consultation = ag.receiveConsultation(parsed, text);
+        const consultation = ag.receiveConsultation(parsed, text, revisionOf);
         return { consultation, state: snapshot(ag.id) };
       },
-      confirm(id, accept) {
+      confirm(id, accept, proposalId) {
         const ag = agents.find(a => a.id === id) || agents[0];
+        ag.checkDraft(proposalId);
         if (accept) {
           const conf = ag.confirmProposal(sharedDevices);
           for (const d of conf.discoveredDevices || []) if (!sharedDevices.includes(d)) sharedDevices.push(d);
@@ -451,9 +428,10 @@
         return { state: snapshot(id) };
       },
       setProfiles(profiles, id) {
+        const next = A.prepareProfiles(profiles, labStart);
         isDemoPreset = false;
-        agents = A.createAgents(profiles);
-        sharedDevices = A.collectDevices(agents.map(a => a.sharePacket()));
+        agents = next.agents;
+        sharedDevices = next.devices;
         labName = profiles.find(p => p.labName)?.labName || 'Custom Workspace';
         outages = [];
         recompute(null);
@@ -495,8 +473,12 @@
         const r = await fetch(`/api/state?agent=${encodeURIComponent(agentId)}`);
         const ct = r.headers.get('content-type') || '';
         if (r.ok && ct.includes('application/json')) return await r.json();
+        if (appState) throw Error('Workspace unavailable. Try again.');
         useLocalFallback = true;
-      } catch { useLocalFallback = true; }
+      } catch (err) {
+        if (appState) throw err;
+        useLocalFallback = true;
+      }
     } else {
       useLocalFallback = true;
     }
@@ -505,43 +487,34 @@
 
   async function apiPost(path, body = {}) {
     if (!useLocalFallback && location.protocol.startsWith('http')) {
-      try {
-        const r = await fetch(path, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-        const ct = r.headers.get('content-type') || '';
-        if (ct.includes('application/json')) {
-          const data = await r.json();
-          if (!r.ok) throw Error(data.error || 'Request failed');
-          return data;
-        }
-        useLocalFallback = true;
-      } catch (err) {
-        if (!useLocalFallback && /Failed to fetch|NetworkError/i.test(err.message)) {
-          useLocalFallback = true;
-        } else if (!useLocalFallback) {
-          throw err;
-        }
-      }
+      // A failed write must not silently start a separate browser workspace.
+      const r = await fetch(path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      if (!(r.headers.get('content-type') || '').includes('application/json')) throw Error('Unexpected server response.');
+      const data = await r.json();
+      if (!r.ok) throw Error(data.error || 'Request failed');
+      return data;
     }
     if (path === '/api/member/add') return localStore.addMember();
-    if (path === '/api/consult') return await localStore.consult(body.agentId, body.text);
-    if (path === '/api/confirm') return localStore.confirm(body.agentId, body.accept);
+    if (path === '/api/consult') return await localStore.consult(body.agentId, body.text, body.revisionOf);
+    if (path === '/api/confirm') return localStore.confirm(body.agentId, body.accept, body.proposalId);
     if (path === '/api/outage') return localStore.addOutage(body.agentId, body.device, body.day, body.fromSlot, body.toSlot);
     if (path === '/api/memory/delete') return localStore.deleteMemory(body.agentId, body.kind, body.index);
     if (path === '/api/profiles') return localStore.setProfiles(body.profiles, body.agentId);
     if (path === '/api/preset') return localStore.loadPreset(body.agentId);
     if (path === '/api/apikey') return localStore.setApiKey(body.apiKey, body.agentId);
-    if (path === '/api/reset' || path === '/api/negotiate') return localStore.reset();
+    if (path === '/api/negotiate') return localStore.negotiate(body.agentId);
+    if (path === '/api/reset') return localStore.reset();
     return { state: localStore.getState(body.agentId) };
   }
 
   /* ---------- Voice Synthesis ---------- */
+  let speechGeneration = 0;
   async function speak(text) {
     if (!ttsEnabled || !text) return;
     stopSpeaking();
+    const generation = speechGeneration;
 
     if (!useLocalFallback && appState?.llm?.connected && location.protocol.startsWith('http')) {
       try {
@@ -552,10 +525,12 @@
         });
         if (r.status === 200 && (r.headers.get('content-type') || '').includes('audio')) {
           const blob = await r.blob();
+          if (generation !== speechGeneration) return;
           const url = URL.createObjectURL(blob);
           ttsAudioEl = new Audio(url);
           audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
           if (audioCtx.state === 'suspended') await audioCtx.resume();
+          if (generation !== speechGeneration) return;
           const src = audioCtx.createMediaElementSource(ttsAudioEl);
           analyser = audioCtx.createAnalyser();
           analyser.fftSize = 128;
@@ -578,7 +553,7 @@
       } catch { /* fall through */ }
     }
 
-    if (!window.speechSynthesis) return;
+    if (generation !== speechGeneration || !window.speechSynthesis) return;
     try {
       refreshVoices();
       const u = new SpeechSynthesisUtterance(text);
@@ -604,6 +579,7 @@
   }
 
   function stopSpeaking() {
+    speechGeneration++;
     if (ttsAudioEl) {
       try { ttsAudioEl.pause(); } catch { /* ignore */ }
       ttsAudioEl = null;
@@ -615,10 +591,15 @@
   }
 
   /* ---------- Microphone & Speech Recognition ---------- */
-  async function startMicAnalyser() {
+  async function startMicAnalyser(session) {
     try {
       if (!navigator.mediaDevices?.getUserMedia) return;
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (recognition !== session || !isRecording) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      micStream = stream;
       audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === 'suspended') await audioCtx.resume();
       const source = audioCtx.createMediaStreamSource(micStream);
@@ -637,12 +618,23 @@
     analyser = null;
   }
 
+  function cancelRecording() {
+    if (recognition) {
+      recognition.onresult = recognition.onend = recognition.onerror = null;
+      try { recognition.abort(); } catch { /* already stopped */ }
+      recognition = null;
+    }
+    isRecording = false;
+    stopMicAnalyser();
+    updateRecordingButtons(false);
+  }
+
   function toggleVoiceInput() {
+    if (busy || editor.open) return;
     stopSpeaking();
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (isRecording) {
-      isRecording = false;
-      if (recognition) try { recognition.stop(); } catch { /* ignore */ }
+      if (recognition) try { recognition.stop(); } catch { cancelRecording(); }
       stopMicAnalyser();
       updateRecordingButtons(false);
       liveStatusNote = '';
@@ -663,9 +655,9 @@
     setOrbMode('Listening');
     liveStatusNote = 'Listening…';
     renderChatFeed();
-    startMicAnalyser();
-
     recognition = new SR();
+    startMicAnalyser(recognition);
+    const previous = $('askInput').value;
     recognition.lang = 'en-US';
     recognition.interimResults = true;
     recognition.continuous = false;
@@ -679,20 +671,21 @@
         else interim += chunk;
       }
       const combined = (finalTranscript || interim).trim();
-      if (combined) $('askInput').value = combined;
+      if (combined) $('askInput').value = [previous, combined].filter(Boolean).join(' ');
     };
 
     recognition.onerror = () => {
-      isRecording = false;
-      stopMicAnalyser();
-      updateRecordingButtons(false);
-      liveStatusNote = '';
+      cancelRecording();
+      $('askInput').value = previous;
+      liveStatusNote = 'Voice input failed. Try again or type your message.';
       syncModeFromState();
       renderChatFeed();
     };
 
     recognition.onend = () => {
-      const captured = ($('askInput').value || finalTranscript).trim();
+      const captured = finalTranscript ? [previous, finalTranscript].filter(Boolean).join(' ').trim() : '';
+      recognition = null;
+      if (!captured) $('askInput').value = previous;
       isRecording = false;
       stopMicAnalyser();
       updateRecordingButtons(false);
@@ -704,7 +697,7 @@
       }
     };
 
-    recognition.start();
+    try { recognition.start(); } catch { recognition.onerror(); }
   }
 
   function updateRecordingButtons(rec) {
@@ -895,72 +888,148 @@
   }
 
   /* ---------- Actions ---------- */
-  async function submitConsultation(text) {
-    const clean = String(text || '').trim();
-    if (!clean) return;
-    manualFullOrb = false;
-    $('askInput').value = '';
-    setOrbMode('Thinking');
-    liveStatusNote = 'Concluding resources and constraints…';
-    renderAll();
+  const editor = $('editDialog');
+  const editText = $('editRequest');
+  let busy = false;
 
+  function setBusy(value) {
+    busy = value;
+    for (const id of ['askInput', 'sendBtn', 'micBtn', 'reviewEdit', 'cancelEdit', 'editRequest']) {
+      $(id).disabled = value;
+    }
+    document.querySelectorAll('[data-action]').forEach(btn => { btn.disabled = value; });
+  }
+
+  function openEditor() {
+    const draft = appState.viewer.pendingProposal;
+    if (busy || !draft) return;
+    stopSpeaking();
+    cancelRecording();
+    editText.value = draft.requestText;
+    editor.dataset.proposal = draft.id;
+    $('editStatus').textContent = 'Review the updated draft before confirming.';
+    editor.showModal();
+    editText.focus();
+  }
+
+  editor.oncancel = ev => { if (busy) ev.preventDefault(); };
+  $('cancelEdit').onclick = () => editor.close();
+  editor.onclose = () => { if (!editor.open) editText.value = ''; };
+  $('editForm').onsubmit = ev => {
+    ev.preventDefault();
+    if (!editText.value.trim()) {
+      $('editStatus').textContent = 'Enter your request first.';
+      return;
+    }
+    submitConsultation(editText.value, editor.dataset.proposal);
+  };
+
+  async function submitConsultation(text, revisionOf) {
+    const clean = String(text || '').trim();
+    if (!clean || busy || isRecording) return;
+    stopSpeaking();
+    manualFullOrb = false;
+    setBusy(true);
+    if (revisionOf) $('editStatus').textContent = 'Checking changes…';
+    else $('askInput').value = '';
+    setOrbMode('Thinking');
+    liveStatusNote = 'Checking resources and constraints…';
+    renderChatFeed();
     try {
-      const res = await apiPost('/api/consult', { agentId: activeAgentId, text: clean });
+      const res = await apiPost('/api/consult', { agentId: activeAgentId, text: clean, revisionOf });
       liveStatusNote = '';
       appState = res.state;
       activeAgentId = appState.viewer.profile.id;
+      if (revisionOf) {
+        if (res.consultation.requiresConfirm) editor.close();
+        else $('editStatus').textContent = 'No revised draft yet. ' + res.consultation.reply;
+      }
       renderAll();
-      if (res.consultation?.reply) speak(res.consultation.reply);
+      if (res.consultation?.reply && !editor.open) speak(res.consultation.reply);
     } catch (err) {
-      setOrbMode('Idle');
+      syncModeFromState();
       liveStatusNote = 'Error: ' + err.message;
+      if (revisionOf) $('editStatus').textContent = liveStatusNote;
+      else $('askInput').value = clean;
       renderChatFeed();
+    } finally {
+      setBusy(false);
+      if (editor.open) editText.focus();
     }
   }
 
   async function handleConfirm(accept) {
+    if (busy || !appState.viewer.pendingProposal) return;
+    stopSpeaking();
+    cancelRecording();
+    const proposalId = appState.viewer.pendingProposal.id;
+    setBusy(true);
     setOrbMode(accept ? 'Negotiating' : 'Idle');
-    liveStatusNote = accept
-      ? 'Registering concluded resources and coordinating with peer agents…'
-      : 'Discarding draft…';
+    liveStatusNote = accept ? 'Coordinating with peer agents…' : 'Discarding draft…';
     renderChatFeed();
-
     try {
-      const res = await apiPost('/api/confirm', { agentId: activeAgentId, accept });
-      if (accept) await new Promise(r => setTimeout(r, 380));
+      const res = await apiPost('/api/confirm', { agentId: activeAgentId, accept, proposalId });
       liveStatusNote = '';
       appState = res.state;
       activeAgentId = appState.viewer.profile.id;
       renderAll();
       if (res.spokenSummary) speak(res.spokenSummary);
     } catch (err) {
-      setOrbMode('Idle');
+      syncModeFromState();
       liveStatusNote = 'Error: ' + err.message;
       renderChatFeed();
-    }
+    } finally { setBusy(false); }
   }
 
-  async function switchStudent(agentId) {
+  // Keep unsent text with its owner when a different member takes over.
+  const unsent = new Map();
+  function leaveMember(reset = false) {
     stopSpeaking();
-    activeAgentId = agentId;
+    cancelRecording();
+    if (reset) unsent.clear();
+    else unsent.set(activeAgentId, $('askInput').value);
+    $('askInput').value = '';
     liveStatusNote = '';
     manualFullOrb = false;
-    appState = await apiGetState(agentId);
-    activeAgentId = appState.viewer.profile.id;
-    renderAll();
+    $('briefingDrawer').hidden = true;
   }
 
-  async function addNewMember() {
-    stopSpeaking();
-    liveStatusNote = '';
-    manualFullOrb = false;
-    const res = await apiPost('/api/member/add', {});
-    appState = res.state;
-    activeAgentId = appState.viewer.profile.id;
-    renderAll();
+  async function changeWorkspace(load, reset = false) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const next = await load();
+      leaveMember(reset);
+      appState = next;
+      activeAgentId = next.viewer.profile.id;
+      $('askInput').value = unsent.get(activeAgentId) || '';
+      if (reset) {
+        selectedClashIdx = 0;
+        planMode = 'after';
+        calScope = 'personal';
+        calGroup = 'device';
+        logMode = 'plain';
+        for (const [key, val] of Object.entries({planmode:planMode, calscope:calScope, calgroup:calGroup, logmode:logMode})) {
+          document.querySelectorAll('[data-' + key + ']').forEach(btn => btn.classList.toggle('active', btn.dataset[key] === val));
+        }
+        setView('overview');
+      }
+      renderAll();
+    } catch (err) {
+      liveStatusNote = 'Error: ' + err.message;
+      if (reset) alert(liveStatusNote);
+      renderChatFeed();
+    } finally { setBusy(false); }
   }
 
-  /* ---------- Rendering ---------- */
+  function switchStudent(agentId) {
+    return changeWorkspace(() => apiGetState(agentId));
+  }
+
+  function addNewMember() {
+    return changeWorkspace(async () => (await apiPost('/api/member/add', {})).state);
+  }
+
   function renderWorkflowBar() {
     const bar = $('workflowBar');
     if (!bar || !appState) return;
@@ -974,11 +1043,16 @@
     else if (visualMode === 'Thinking' || visualMode === 'ReadBack') activeStep = 2;
     else if (visualMode === 'Negotiating') activeStep = 3;
 
+    const placed = appState.publicCalendar.length;
+    const problems = A.scheduleIssues(neg);
+    const warning = $('scheduleWarning');
+    warning.textContent = [placed < appState.totalTasksCount ? (appState.totalTasksCount - placed) + ' unscheduled' : '', problems].filter(Boolean).join(' / ');
+    warning.hidden = !warning.textContent;
     const steps = [
       { n: 1, title: 'Voice / Chat Intake', meta: `${memCount} member${memCount > 1 ? 's' : ''}` },
-      { n: 2, title: 'LLM Concludes Resources', meta: `${devCount} equipment` },
+      { n: 2, title: 'Review Request', meta: `${devCount} equipment` },
       { n: 3, title: 'Multi-Agent Negotiation', meta: readyCount >= 2 ? `${neg.initialClashesCount} → ${neg.remainingClashesCount} clashes` : `${readyCount} submitted` },
-      { n: 4, title: 'Optimal Timetable', meta: appState.totalTasksCount ? `${appState.totalTasksCount} scheduled` : 'Pending' }
+      { n: 4, title: warning.hidden ? 'Timetable' : 'Needs review', meta: appState.totalTasksCount ? `${placed}/${appState.totalTasksCount} scheduled` : 'Pending' }
     ];
 
     bar.innerHTML = steps.map((s, idx) => {
@@ -1025,8 +1099,7 @@
       if (m.role === 'user') {
         return `<div class="msg-user">${esc(m.text)}</div>`;
       }
-      const isLast = idx === prof.chat.length - 1;
-      const showConfirm = pending && (m.proposalId === pending.id || isLast);
+      const showConfirm = pending && m.proposalId === pending.id;
       return `
         <div class="msg-agent ${showConfirm ? 'readback' : ''}">
           <span class="agent-dot"></span>
@@ -1035,7 +1108,8 @@
             ${showConfirm ? `
               <div class="confirm-inline">
                 <button type="button" class="btn-accent" data-action="confirm-yes">✓ Confirm &amp; Coordinate</button>
-                <button type="button" class="btn-ghost" data-action="confirm-no">✎ Edit</button>
+                <button type="button" class="btn-ghost" data-action="edit-request" aria-haspopup="dialog">✎ Edit</button>
+                <button type="button" class="btn-ghost" data-action="discard-request">Discard</button>
               </div>
             ` : ''}
           </div>
@@ -1074,7 +1148,7 @@
 
     const modeBtn = $('modePresetBtn');
     if (modeBtn) {
-      const hasContent = (appState.totalTasksCount || 0) > 0 || appState.directory.length > 1;
+      const hasContent = hasWorkspaceContent();
       modeBtn.textContent = hasContent ? '↺ Start Empty' : '⚡ Load Demo Preset';
       modeBtn.title = hasContent
         ? 'Reset to 1 blank member and 0 pre-set instruments'
@@ -1161,7 +1235,7 @@
   }
 
   function renderOverviewRight(neg, prof, explanations) {
-    const shortLabel = /^Member\s+\d+$/i.test(prof.name) ? prof.name : prof.name.split(' ')[0];
+    const shortLabel = /^Member\s+\d+$/i.test(prof.name) ? prof.name : A.memberLabel(prof.name);
     $('agendaHeading').textContent = `${shortLabel}'s Schedule`;
     $('overviewPlanToggle').hidden = prof.tasks.length === 0;
 
@@ -1174,7 +1248,7 @@
 
     const firstDate = appState.formattedDates?.[0] || appState.labStart;
     $('agendaSub').textContent = planMode === 'after'
-      ? `From ${firstDate} · Optimal Negotiated Plan`
+      ? `From ${firstDate} · Coordinated Plan`
       : `From ${firstDate} · Uncoordinated Solo Plan`;
 
     const slots = planMode === 'after' ? neg.finalSlots : neg.viewerSoloSlots;
@@ -1191,19 +1265,19 @@
           <div class="tl-time">
             <span>${esc(A.formatSlot(s, t.duration))}</span>
             ${moved ? '<span class="tag moved">Moved</span>' : ''}
-            ${t.hard ? '<span class="tag hard">Hard deadline</span>' : ''}
+            ${t.hard && t.deadline != null ? '<span class="tag hard">Hard deadline</span>' : ''}
           </div>
           <p class="tl-desc">
-            <strong style="color:light-dark(#172539, #f1f5f9)">${esc(t.title)}</strong> · ${esc(t.device)}
+            <strong style="color:light-dark(#172539, #f1f5f9)">${esc(t.title)}</strong> · ${esc(t.device)} · ${esc(t.id)}
             ${planMode === 'after' && reason ? `<br><small style="color:light-dark(#075985, #7dd3fc)">${esc(reason)}</small>` : ''}
           </p>
         </div>
       `;
     }).join('');
 
-    const next = sorted.find(t => neg.finalSlots[t.id] !== undefined);
+    const next = sorted.find(t => slots[t.id] !== undefined);
     $('nextUpPill').innerHTML = next
-      ? `<span>Next: <strong>${esc(next.title)}</strong></span><span>${esc(A.formatSlot(neg.finalSlots[next.id]))}</span>`
+      ? `<span>Next: <strong>${esc(next.title)}</strong></span><span>${esc(A.formatSlot(slots[next.id], next.duration))}</span>`
       : '<span>No scheduled bookings</span>';
   }
 
@@ -1232,7 +1306,7 @@
 
     if (!scenes.length) {
       $('clashTabs').innerHTML = '';
-      $('clashSceneDetail').innerHTML = `<p class="empty-line">${appState.totalTasksCount ? 'Zero clashes between current member requests.' : 'No clashes yet — submit overlapping equipment requests across 2+ members to inspect clash resolution.'}</p>`;
+      $('clashSceneDetail').innerHTML = `<p class="empty-line">${neg.remainingClashesCount ? 'Unresolved conflict. Review the requests or availability.' : appState.totalTasksCount ? 'Zero clashes between current member requests.' : 'No clashes yet — submit overlapping equipment requests across 2+ members to inspect clash resolution.'}</p>`;
     } else {
       $('clashTabs').innerHTML = scenes.map((sc, idx) => `
         <button type="button" class="clash-tab ${idx === selectedClashIdx ? 'active' : ''}" data-clashidx="${idx}">
@@ -1265,7 +1339,7 @@
         </div>
 
         <div class="scene-box">
-          <h4>After Negotiation · Clash-Free Resolution</h4>
+          <h4>After Negotiation · Revised Slots</h4>
           ${sc.contenders.map(c => `
             <div class="bar-row">
               <span><strong>${esc(c.name)}</strong> [${esc(c.task)}]</span>
@@ -1279,7 +1353,7 @@
         </div>
 
         <div class="scene-box">
-          <h4>Why &amp; How It Was Settled (Sanitized — Zero Private Leaks)</h4>
+          <h4>Why the slot changed</h4>
           <p class="tl-desc"><strong style="color:light-dark(#142438, #fff)">Why:</strong> ${esc(sc.whySummary)}</p>
           <p class="tl-desc"><strong style="color:light-dark(#00684b, #34d399)">Chosen deal:</strong> ${esc(sc.resolutionSummary)}</p>
           ${sc.alternativesRejected?.length ? `
@@ -1309,7 +1383,7 @@
 
   function renderCalendarView(neg, prof, explanations) {
     const isPersonal = calScope === 'personal';
-    const shortLabel = /^Member\s+\d+$/i.test(prof.name) ? prof.name : prof.name.split(' ')[0];
+    const shortLabel = /^Member\s+\d+$/i.test(prof.name) ? prof.name : A.memberLabel(prof.name);
     const dates = appState.formattedDates || appState.dayNames;
 
     $('calTitle').textContent = isPersonal
@@ -1334,23 +1408,23 @@
           label: t.title,
           sub: `${E.at(neg.finalSlots[t.id] % 20)}–${E.at((neg.finalSlots[t.id] % 20) + t.duration)} · ${explanations[t.id] || ''}`,
           device: t.device,
-          person: prof.name,
+          person: prof.id,
           start: neg.finalSlots[t.id],
           accent: prof.theme?.accent || '#38bdf8'
         }))
       : appState.publicCalendar.map(b => ({
           id: b.id,
-          label: `${b.id} · ${b.ownerName.split(' ')[0]}`,
+          label: `${b.id} · ${A.memberLabel(b.ownerName)}`,
           sub: `${E.at(b.start % 20)}–${E.at((b.start % 20) + b.duration)}`,
           device: b.device,
-          person: b.ownerName,
+          person: b.agent,
           start: b.start,
           accent: b.accent
         }));
 
     const rows = calGroup === 'device'
       ? appState.devices
-      : (isPersonal ? [prof.name] : appState.directory.map(d => d.name));
+      : (isPersonal ? [prof.id] : appState.directory.map(d => d.id));
 
     $('calendarTables').innerHTML = [0, 5].map(weekOffset => `
       <table class="week-table">
@@ -1363,7 +1437,7 @@
         <tbody>
           ${rows.map(rowKey => `
             <tr>
-              <th scope="row">${esc(rowKey)}</th>
+              <th scope="row">${esc(calGroup === 'device' ? rowKey : appState.directory.find(d => d.id === rowKey)?.name)}</th>
               ${[0, 1, 2, 3, 4].map(d => {
                 const dayIdx = weekOffset + d;
                 const cellBookings = items
@@ -1372,7 +1446,7 @@
                 const cellOutages = (appState.outages || [])
                   .filter(o => calGroup === 'device' && o.device === rowKey && Math.floor(o.start / 20) === dayIdx);
                 return `<td>
-                  ${cellOutages.map(o => `<div class="cal-chip" style="border-left-color:light-dark(#b71542, #fb7185);background:rgba(251,113,133,0.16)">⚠️ Outage<small>${E.at(o.start % 20)}–${E.at(o.end % 20)}</small></div>`).join('')}
+                  ${cellOutages.map(o => `<div class="cal-chip" style="border-left-color:light-dark(#b71542, #fb7185);background:rgba(251,113,133,0.16)">⚠️ Outage<small>${E.at(o.start % 20)}–${E.at(o.end - dayIdx * 20)}</small></div>`).join('')}
                   ${cellBookings.map(it => `<div class="cal-chip" style="border-left-color:${esc(it.accent)}"><strong>${esc(it.label)}</strong><small>${esc(it.sub)}</small></div>`).join('')}
                 </td>`;
               }).join('')}
@@ -1513,7 +1587,7 @@
     const vSel = $('voiceSelect');
     if (vSel) vSel.onchange = () => { selectedVoiceURI = vSel.value; };
     const testBtn = $('testVoiceBtn');
-    if (testBtn) testBtn.onclick = () => speak(`Hi ${prof.name.split(' ')[0]}, I am LabPal, your personal scheduling partner.`);
+    if (testBtn) testBtn.onclick = () => speak(`Hi ${A.memberLabel(prof.name)}, I am LabPal, your personal scheduling partner.`);
 
     const saveKeyBtn = $('saveKeyBtn');
     if (saveKeyBtn) {
@@ -1538,11 +1612,7 @@
       applyBtn.onclick = async () => {
         try {
           const parsed = JSON.parse(area.value);
-          const res = await apiPost('/api/profiles', { profiles: parsed, agentId: activeAgentId });
-          appState = res.state;
-          activeAgentId = appState.viewer.profile.id;
-          renderAll();
-          $('briefingDrawer').hidden = true;
+          await replaceWorkspace('/api/profiles', { profiles: parsed });
         } catch (err) {
           alert('Profile JSON error: ' + err.message);
         }
@@ -1586,7 +1656,8 @@
 
     const confirmAct = ev.target.closest('[data-action]');
     if (confirmAct) {
-      await handleConfirm(confirmAct.dataset.action === 'confirm-yes');
+      if (confirmAct.dataset.action === 'edit-request') openEditor();
+      else await handleConfirm(confirmAct.dataset.action === 'confirm-yes');
       return;
     }
 
@@ -1672,49 +1743,47 @@
     submitConsultation($('askInput').value);
   };
 
-  $('modePresetBtn').onclick = async () => {
-    manualFullOrb = false;
-    const hasContent = (appState?.totalTasksCount || 0) > 0 || (appState?.directory?.length || 0) > 1;
-    const endpoint = hasContent ? '/api/reset' : '/api/preset';
-    const res = await apiPost(endpoint, { agentId: activeAgentId });
-    appState = res.state;
-    activeAgentId = appState.viewer.profile.id;
-    renderAll();
-  };
+  function hasWorkspaceContent() {
+    return appState.totalTasksCount > 0 || appState.directory.length > 1 || appState.devices.length > 0 ||
+      !!appState.viewer.pendingProposal || appState.viewer.profile.chat.some(m => m.role === 'user');
+  }
 
-  $('loadPresetNegBtn').onclick = async () => {
-    manualFullOrb = false;
-    setOrbMode('Negotiating');
-    const res = await apiPost('/api/preset', { agentId: activeAgentId });
-    appState = res.state;
-    activeAgentId = appState.viewer.profile.id;
-    renderAll();
-  };
+  function replaceWorkspace(endpoint, body = {}) {
+    if (busy || ((hasWorkspaceContent() || $('askInput').value.trim()) &&
+        !confirm('Replace this workspace? Current requests and drafts will be lost.'))) return;
+    return changeWorkspace(async () => (await apiPost(endpoint, { ...body, agentId: activeAgentId })).state, true);
+  }
 
-  $('resetDemoBtn').onclick = async () => {
-    manualFullOrb = false;
-    const res = await apiPost('/api/reset', { agentId: activeAgentId });
-    appState = res.state;
-    activeAgentId = appState.viewer.profile.id;
-    renderAll();
-  };
+  $('modePresetBtn').onclick = () => replaceWorkspace(
+    hasWorkspaceContent() ? '/api/reset' : '/api/preset'
+  );
+  $('loadPresetNegBtn').onclick = () => replaceWorkspace('/api/preset');
+  $('resetDemoBtn').onclick = () => replaceWorkspace('/api/reset');
 
   $('simOutageBtn').onclick = openOutageModal;
   $('cancelOutageBtn').onclick = () => $('outageDialog').close();
   $('outageForm').onsubmit = async ev => {
     ev.preventDefault();
-    $('outageDialog').close();
+    if (busy) return;
+    const fromSlot = Number($('outFrom').value), toSlot = Number($('outTo').value);
+    if (toSlot <= fromSlot) return alert('End time must be after the start time.');
+    cancelRecording();
+    stopSpeaking();
+    setBusy(true);
     setOrbMode('Negotiating');
-    const res = await apiPost('/api/outage', {
-      agentId: activeAgentId,
-      device: $('outDevice').value,
-      day: Number($('outDay').value),
-      fromSlot: Number($('outFrom').value),
-      toSlot: Number($('outTo').value)
-    });
-    appState = res.state;
-    renderAll();
-    if (res.spokenSummary) speak(res.spokenSummary);
+    try {
+      const res = await apiPost('/api/outage', {
+        agentId: activeAgentId, device: $('outDevice').value,
+        day: Number($('outDay').value), fromSlot, toSlot
+      });
+      $('outageDialog').close();
+      appState = res.state;
+      renderAll();
+      if (res.spokenSummary) speak(res.spokenSummary);
+    } catch (err) {
+      syncModeFromState();
+      alert(err.message);
+    } finally { setBusy(false); }
   };
 
   /* ---------- Bootstrap ---------- */

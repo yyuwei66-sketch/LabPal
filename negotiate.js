@@ -11,7 +11,7 @@ const LabNegotiate = (() => {
   ]);
   const ALLOWED_ENVELOPE_KEYS = new Set(['v', 'round', 'id', 'from', 'to', 'type', 'ts', 'body']);
   const ALLOWED_REASON_CODES = new Set([
-    'HARD_DEADLINE', 'HIGHER_BID', 'HIGHER_FLEXIBILITY', 'LOWER_DISRUPTION', 'OUTAGE_SHIFT'
+    'ONLY_FEASIBLE', 'PRIORITY_SCORE', 'TIE_BREAK', 'HARD_DEADLINE', 'HIGHER_BID', 'HIGHER_FLEXIBILITY', 'LOWER_DISRUPTION', 'OUTAGE_SHIFT'
   ]);
   const ALLOWED_BODY_KEYS = new Set([
     'agent', 'skills', 'windows', 'requests', 'credits', 'slots', 'clash',
@@ -58,8 +58,14 @@ const LabNegotiate = (() => {
 
   function reasonLabel(code, bid, peerLabel) {
     switch (code) {
+      case 'ONLY_FEASIBLE':
+        return `No alternative slot was found for ${peerLabel}`;
+      case 'PRIORITY_SCORE':
+        return `${peerLabel} had priority based on rescheduling cost and credits`;
+      case 'TIE_BREAK':
+        return 'Tied requests were settled by processing order';
       case 'HARD_DEADLINE':
-        return `${peerLabel} holds an earlier verified hard deadline${bid ? ` (+${bid} credit${bid > 1 ? 's' : ''})` : ''}`;
+        return `${peerLabel} has hard-deadline priority${bid ? ` (+${bid} credit${bid > 1 ? 's' : ''})` : ''}`;
       case 'HIGHER_FLEXIBILITY':
         return `Your step had higher timing flexibility${bid ? ` (+${bid} credit${bid > 1 ? 's' : ''} earned)` : ''}`;
       case 'HIGHER_BID':
@@ -114,7 +120,7 @@ const LabNegotiate = (() => {
     let stepSec = 0;
 
     const agentMap = Object.fromEntries(agents.map(ag => [ag.id, ag]));
-    const shortName = id => (agentMap[id]?.getDirectoryCard().name.split(' ')[0]) || id;
+    const shortName = id => A.memberLabel(agentMap[id]?.profile.name || id);
 
     function emit(round, from, to, type, body, summary) {
       const env = validateEnvelope({
@@ -148,7 +154,7 @@ const LabNegotiate = (() => {
     const soloSlotsByAgent = {};
     const currentSlots = {};
     const creditDelta = Object.fromEntries(agents.map(a => [a.id, 0]));
-    const liveCredits = Object.fromEntries(agents.map(a => [a.id, a.getDirectoryCard().credits]));
+    const liveCredits = Object.fromEntries(agents.map(a => [a.id, a.baseCredits]));
     const taskNotes = Object.fromEntries(agents.map(a => [a.id, {}]));
 
     for (const ag of agents) {
@@ -199,7 +205,9 @@ const LabNegotiate = (() => {
       roundsUsed = round;
 
       // Resolve one clash at a time and re-check downstream effects cleanly
-      const c = clashes[0];
+      const c = clashes.find(candidate => !escalated.some(blocked =>
+        blocked.tasks[0] === candidate.tasks[0] && blocked.tasks[1] === candidate.tasks[1]));
+      if (!c) break;
       const clashId = 'c-' + (clashCounter++);
       const [tX, tY] = c.tasks;
       const [idX, idY] = c.agents;
@@ -228,22 +236,22 @@ const LabNegotiate = (() => {
       if (!altX && !altY) {
         emit(round, 'coordinator', 'professor', 'ESCALATE', {
           clash: clashId, device: c.device, tasks: [tX, tY], agents: [idX, idY]
-        }, `Deadlock on ${c.device} (${tX} vs ${tY}) — escalated to lab supervisor`);
+        }, `Deadlock on ${c.device} (${tX} vs ${tY}) — flagged for manual review`);
         escalated.push(c);
-        break;
+        continue;
       }
 
       // Apply protocol priority rules: 1) Hard deadline urgency, 2) Bid/disruption cost, 3) Flexibility, 4) Fewer shifts
       let winnerId, yielderId, winTask, yieldTask, chosenAlt, runnerUps, reasonCode;
-      const urgX = reqX.hard ? (1000 - (reqX.deadline ?? 200)) : 0;
-      const urgY = reqY.hard ? (1000 - (reqY.deadline ?? 200)) : 0;
+      const urgX = reqX.hard && reqX.deadline != null ? (1000 - reqX.deadline) : 0;
+      const urgY = reqY.hard && reqY.deadline != null ? (1000 - reqY.deadline) : 0;
 
       if (!altY && altX) {
         winnerId = idY; yielderId = idX; winTask = tY; yieldTask = tX;
-        chosenAlt = altX; runnerUps = altResX.candidates.slice(1); reasonCode = 'HARD_DEADLINE';
+        chosenAlt = altX; runnerUps = altResX.candidates.slice(1); reasonCode = 'ONLY_FEASIBLE';
       } else if (!altX && altY) {
         winnerId = idX; yielderId = idY; winTask = tX; yieldTask = tY;
-        chosenAlt = altY; runnerUps = altResY.candidates.slice(1); reasonCode = 'HARD_DEADLINE';
+        chosenAlt = altY; runnerUps = altResY.candidates.slice(1); reasonCode = 'ONLY_FEASIBLE';
       } else if (urgX !== urgY) {
         const xWins = urgX > urgY;
         winnerId = xWins ? idX : idY; yielderId = xWins ? idY : idX;
@@ -257,14 +265,13 @@ const LabNegotiate = (() => {
         let xWins;
         if (Math.abs(scoreX - scoreY) > 0.35) {
           xWins = scoreX > scoreY;
-          reasonCode = Math.abs((reqX.flexibility ?? 0.5) - (reqY.flexibility ?? 0.5)) >= 0.15
-            ? 'HIGHER_FLEXIBILITY' : 'HIGHER_BID';
+          reasonCode = 'PRIORITY_SCORE';
         } else if ((reqX.flexibility ?? 0.5) !== (reqY.flexibility ?? 0.5)) {
           xWins = (reqX.flexibility ?? 0.5) < (reqY.flexibility ?? 0.5);
           reasonCode = 'HIGHER_FLEXIBILITY';
         } else {
           xWins = altX.movedCount >= altY.movedCount;
-          reasonCode = 'LOWER_DISRUPTION';
+          reasonCode = altX.movedCount === altY.movedCount ? 'TIE_BREAK' : 'LOWER_DISRUPTION';
         }
         winnerId = xWins ? idX : idY; yielderId = xWins ? idY : idX;
         winTask = xWins ? tX : tY; yieldTask = xWins ? tY : tX;
@@ -339,9 +346,9 @@ const LabNegotiate = (() => {
         yieldTask,
         bid,
         reasonCode,
-        whySummary: reasonCode === 'HARD_DEADLINE'
-          ? `${shortName(winnerId)}'s agent holds an earlier verified hard deadline on ${c.device}, while ${shortName(yielderId)}'s window remains feasible later in the week.`
-          : `${shortName(yielderId)}'s ${yieldTask} has higher timing flexibility and lower chain disruption than ${shortName(winnerId)}'s ${winTask}.`,
+        whySummary: reasonCode === 'HIGHER_FLEXIBILITY'
+          ? `${shortName(yielderId)} had more flexibility in timing.`
+          : reasonLabel(reasonCode, 0, shortName(winnerId)) + '.',
         resolutionSummary: `${shortName(yielderId)}'s ${yieldTask} moved to ${A.formatSlot(chosenAlt.slot, yieldDur)} in exchange for +${bid} fairness credit${bid !== 1 ? 's' : ''}.`,
         alternativesRejected: runnerUps.slice(0, 2).map(alt => ({
           slotLabel: A.formatSlot(alt.slot, yieldDur),
@@ -373,11 +380,11 @@ const LabNegotiate = (() => {
       }, null);
 
       if (options.commitToAgents !== false) {
-        ag.recordOutcome(soloSlotsByAgent[ag.id], currentSlots, creditDelta[ag.id], taskNotes[ag.id], !!options.announceInChat);
+        ag.recordOutcome(soloSlotsByAgent[ag.id], currentSlots, creditDelta[ag.id], taskNotes[ag.id], !!options.announceInChat, { remainingClashes, auditErrors, missedDeadlines });
       }
     }
 
-    const elapsedMs = Math.max(12, Date.now() - startedAt);
+    const elapsedMs = Date.now() - startedAt;
     timeline.push({
       id: 'sys-done',
       round: roundsUsed,
@@ -385,7 +392,7 @@ const LabNegotiate = (() => {
       from: 'coordinator',
       to: 'all',
       type: 'PLAN',
-      summary: `Plan verified by engine.js: ${initialClashes.length} → ${remainingClashes.length} clashes · ${auditErrors.length} rule errors · ${elapsedMs} ms`
+      summary: `Schedule check: ${initialClashes.length} → ${remainingClashes.length} clashes · ${auditErrors.length} rule errors · ${elapsedMs} ms`
     });
 
     return {

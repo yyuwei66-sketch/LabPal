@@ -41,6 +41,7 @@ const LabEngine = (() => {
   }
   function blocked(l,t,s,assigned) {
     const p=l.people.find(p=>p.name===t.person), day=Math.floor(s/perDay), end=s+t.duration;
+    if (t.deadline !== undefined && end > t.deadline) return 'Hard deadline exceeded';
     if (!p.skills.includes(t.device)) return 'Assigned researcher lacks instrument clearance';
     if (l.outages.some(o=>o.device===t.device && overlap(s,end,o.start,o.end))) return 'Instrument unavailable';
     for(const [a,b] of presence(t,s)){
