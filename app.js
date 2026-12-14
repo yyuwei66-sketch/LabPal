@@ -648,7 +648,7 @@
       smoothLevel += (targetLevel - smoothLevel) * 0.18;
 
       const theme = appState?.viewer?.profile?.theme || { accent: '#2dd4bf', secondary: '#a78bfa' };
-      const [r1, g1, b1] = hexToRgb(theme.accent);
+      const [r1, g1, b1] = hexToRgb(document.documentElement.style.getPropertyValue("--chosen-accent") || theme.accent);
       const [r2, g2, b2] = hexToRgb(theme.secondary || '#a78bfa');
 
       // 1. Central Orb (scales down seamlessly via CSS when .col-center.compact is active!)
@@ -833,7 +833,7 @@
       items.push(`
         <div class="msg-agent">
           <span class="agent-dot"></span>
-          <div class="agent-body" style="color:#94a3b8">${esc(liveStatusNote)}</div>
+          <div class="agent-body" style="color:light-dark(#485a70, #94a3b8)">${esc(liveStatusNote)}</div>
         </div>
       `);
     }
@@ -850,7 +850,7 @@
     const first = prof.name.split(' ')[0];
 
     if (prof.theme?.accent) {
-      document.documentElement.style.setProperty('--accent', prof.theme.accent);
+      document.documentElement.style.setProperty('--agent-accent', prof.theme.accent);
     }
 
     const llmLabel = appState.llm?.connected
@@ -939,8 +939,8 @@
             ${t.hard ? '<span class="tag hard">Hard deadline</span>' : ''}
           </div>
           <p class="tl-desc">
-            <strong style="color:#f1f5f9">${esc(t.title)}</strong> · ${esc(t.device)}
-            ${planMode === 'after' && reason ? `<br><small style="color:#7dd3fc">${esc(reason)}</small>` : ''}
+            <strong style="color:light-dark(#172539, #f1f5f9)">${esc(t.title)}</strong> · ${esc(t.device)}
+            ${planMode === 'after' && reason ? `<br><small style="color:light-dark(#075985, #7dd3fc)">${esc(reason)}</small>` : ''}
           </p>
         </div>
       `;
@@ -1023,10 +1023,10 @@
 
         <div class="scene-box">
           <h4>Why &amp; How It Was Settled (Sanitized — Zero Private Leaks)</h4>
-          <p class="tl-desc"><strong style="color:#fff">Why:</strong> ${esc(sc.whySummary)}</p>
-          <p class="tl-desc"><strong style="color:#34d399">Chosen deal:</strong> ${esc(sc.resolutionSummary)}</p>
+          <p class="tl-desc"><strong style="color:light-dark(#142438, #fff)">Why:</strong> ${esc(sc.whySummary)}</p>
+          <p class="tl-desc"><strong style="color:light-dark(#00684b, #34d399)">Chosen deal:</strong> ${esc(sc.resolutionSummary)}</p>
           ${sc.alternativesRejected?.length ? `
-            <p class="tl-desc"><strong style="color:#94a3b8">Alternatives rejected:</strong>
+            <p class="tl-desc"><strong style="color:light-dark(#485a70, #94a3b8)">Alternatives rejected:</strong>
               ${sc.alternativesRejected.map(a => `${esc(a.slotLabel)} (${esc(a.reason)})`).join(' · ')}
             </p>
           ` : ''}
@@ -1041,7 +1041,7 @@
       $('fullNegLog').innerHTML = neg.timeline.map(ev => `
         <div class="tl-item">
           <span class="tl-dot ${ev.type === 'COMMIT' || ev.type === 'PLAN' ? 'active' : ev.type === 'CLASH' ? 'clash' : 'offer'}"></span>
-          <div class="tl-time">Round ${ev.round} · ${esc(ev.time)} <span class="tag">${esc(ev.type)}</span> <small style="color:#64748b">${esc(ev.from)} → ${esc(ev.to)}</small></div>
+          <div class="tl-time">Round ${ev.round} · ${esc(ev.time)} <span class="tag">${esc(ev.type)}</span> <small style="color:light-dark(#56667c, #64748b)">${esc(ev.from)} → ${esc(ev.to)}</small></div>
           <p class="tl-desc">${esc(ev.summary)}</p>
         </div>
       `).join('');
@@ -1101,7 +1101,7 @@
                 const cellOutages = (appState.outages || [])
                   .filter(o => calGroup === 'device' && o.device === rowKey && Math.floor(o.start / 20) === dayIdx);
                 return `<td>
-                  ${cellOutages.map(o => `<div class="cal-chip" style="border-left-color:#fb7185;background:rgba(251,113,133,0.16)">⚠️ Outage<small>${E.at(o.start % 20)}–${E.at(o.end % 20)}</small></div>`).join('')}
+                  ${cellOutages.map(o => `<div class="cal-chip" style="border-left-color:light-dark(#b71542, #fb7185);background:rgba(251,113,133,0.16)">⚠️ Outage<small>${E.at(o.start % 20)}–${E.at(o.end % 20)}</small></div>`).join('')}
                   ${cellBookings.map(it => `<div class="cal-chip" style="border-left-color:${esc(it.accent)}"><strong>${esc(it.label)}</strong><small>${esc(it.sub)}</small></div>`).join('')}
                 </td>`;
               }).join('')}
@@ -1186,7 +1186,7 @@
 
       <div class="mem-section">
         <h3>🔑 OpenRouter Inference Key</h3>
-        ${warn ? `<p style="color:#fda4af;font-size:12px;margin:0 0 6px">${esc(warn)}</p>` : `<p class="sub-muted">Status: ${esc(appState.llm?.provider)} (${esc(appState.llm?.model)})</p>`}
+        ${warn ? `<p style="color:light-dark(#a11237, #fda4af);font-size:12px;margin:0 0 6px">${esc(warn)}</p>` : `<p class="sub-muted">Status: ${esc(appState.llm?.provider)} (${esc(appState.llm?.model)})</p>`}
         <input id="apiKeyInput" type="password" class="drawer-input" placeholder="Paste standard sk-or-v1-... key from openrouter.ai/settings/keys">
         <div style="margin-top:8px">
           <button type="button" class="btn-accent" id="saveKeyBtn">Activate Key</button>
@@ -1214,7 +1214,7 @@
       </div>
 
       <details class="mem-section">
-        <summary style="cursor:pointer;font-weight:600;color:#7dd3fc">Swap in Real XMUM Lab Profiles (JSON)</summary>
+        <summary style="cursor:pointer;font-weight:600;color:light-dark(#075985, #7dd3fc)">Swap in Real XMUM Lab Profiles (JSON)</summary>
         <p class="sub-muted">Paste or edit the 3 student profiles when your lab partners send their real dataset.</p>
         <textarea id="profilesJsonInput" class="json-area"></textarea>
         <div style="margin-top:8px;display:flex;gap:8px">

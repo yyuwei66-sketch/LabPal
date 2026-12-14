@@ -4,13 +4,19 @@
 
 ## Quick Start
 
-1. Ensure your OpenRouter key is stored in your user environment variable `OPENROUTER_API_KEY`.
-2. Start the local server:
-   ```powershell
-   node server.cjs
-   ```
-3. Open **http://localhost:3000** in Edge or Chrome.
-   *(You can also open `index.html` directly from disk in offline fallback mode.)*
+**[Open LabPal online](https://yyuwei66-sketch.github.io/LabPal/)**
+
+The GitHub Pages demo runs scheduling and negotiation in your browser. Try it without an API key. Open **Appearance** in the top bar to choose System, Light or Dark, change the accent and set the interface font. Your browser remembers these preferences when local storage is available.
+
+### Run the Node.js server locally
+
+Use the local server for server-side OpenRouter requests and cloud speech. Set `OPENROUTER_API_KEY` in your environment to enable OpenRouter. From the repository folder, run
+
+```powershell
+node server.cjs
+```
+
+Keep that terminal running and open `http://localhost:3000` on the same computer. For an offline demo, open `index.html` directly.
 
 ## Architecture
 
@@ -19,7 +25,7 @@
 - **[negotiate.js](negotiate.js)** — **Agent ↔ Agent Protocol Referee** with strict no-free-text envelope validation, multi-round fairness credit bidding, Clash Explorer scenes, instrument pressure heatmap, and baseline benchmarks.
 - **[llm.cjs](llm.cjs)** — OpenRouter LLM bridge (`anthropic/claude-sonnet-5.5` with automatic model & offline fallback). Each LLM prompt receives **only** the active student's private memory.
 - **[server.cjs](server.cjs)** — Zero-dependency Node.js backend serving the UI and privacy-isolated `/api/*` endpoints.
-- **[index.html](index.html) / [style.css](style.css) / [app.js](app.js)** — Pure-black dark-glass 3-column **LabPal** interface featuring a 60fps Web Audio-reactive vibrating multi-ring orb and live voice waveform.
+- **[index.html](index.html) / [style.css](style.css) / [app.js](app.js)** — Themeable 3-column **LabPal** interface featuring a 60fps Web Audio-reactive vibrating multi-ring orb and live voice waveform.
 
 ## Swapping in Real Chemistry Lab Profiles
 

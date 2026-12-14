@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>LabPal · Multi-Agent Lab Scheduling Partner</title>
+  <script src="appearance.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -27,6 +28,7 @@
     <div class="topbar-right">
       <div class="student-switcher" id="studentSwitcher" role="group" aria-label="Switch active student"></div>
       <button type="button" class="top-action-btn" id="briefingBtn" title="Private agent memory, voice & API settings">📄 Memory</button>
+      <button type="button" class="top-action-btn" id="appearanceBtn" aria-haspopup="dialog">Appearance</button>
       <button type="button" class="voice-out-btn" id="ttsToggle" title="Toggle spoken voice replies" aria-label="Toggle spoken voice replies">🔊</button>
     </div>
   </header>
@@ -242,6 +244,41 @@
         <button type="submit" class="btn-accent" value="apply">Trigger Renegotiation</button>
         <button type="button" class="btn-ghost" id="cancelOutageBtn">Cancel</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="appearance" aria-labelledby="appearanceTitle">
+    <form method="dialog">
+      <h2 id="appearanceTitle">Appearance</h2>
+      <p>Choose the colors and font for this browser.</p>
+      <fieldset>
+        <legend>Color mode</legend>
+        <div class="modes">
+          <label><input type="radio" name="mode" value="system"><span></span>System</label>
+          <label><input type="radio" name="mode" value="light"><span></span>Light</label>
+          <label><input type="radio" name="mode" value="dark"><span></span>Dark</label>
+        </div>
+      </fieldset>
+      <label class="preference">Accent
+        <select name="accent">
+          <option value="auto">Match student</option>
+          <option value="teal">Teal</option>
+          <option value="blue">Ocean blue</option>
+          <option value="violet">Violet</option>
+          <option value="orange">Amber</option>
+        </select>
+      </label>
+      <label class="preference">Font
+        <select name="typeface">
+          <option value="system">System</option>
+          <option value="serif">Serif</option>
+          <option value="mono">Monospace</option>
+        </select>
+      </label>
+      <footer>
+        <button type="button" class="btn-ghost" id="resetLook">Reset defaults</button>
+        <button class="btn-primary">Done</button>
+      </footer>
     </form>
   </dialog>
 
