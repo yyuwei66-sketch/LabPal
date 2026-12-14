@@ -2,7 +2,7 @@
   const key = 'labpal.appearance.v1';
   const root = document.documentElement;
   const accents = { auto: '', teal: '#14b8a6', blue: '#3899ef', violet: '#a78bfa', orange: '#f59e0b' };
-  const defaults = { mode: 'dark', accent: 'auto', typeface: 'system' };
+  const defaults = { mode: 'system', accent: 'auto', typeface: 'system' };
   const prefs = { ...defaults };
   try {
     const saved = JSON.parse(localStorage.getItem(key));
