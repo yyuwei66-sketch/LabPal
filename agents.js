@@ -1,14 +1,12 @@
 /* LabPal Unified Agent Architecture (Domain-Agnostic)
    - Starts with zero pre-configured instruments, lab domain, or fixed member names.
    - Dynamically registers shared instruments & member identity concluded by the LLM.
-   - Enforces the Human-to-Agent Partner Protocol (ReadBack gate) and Privacy Filter.
-   - Retains demoProfiles() for 1-click competition clash demonstration. */
+   - Enforces the Human-to-Agent Partner Protocol (ReadBack gate) and Privacy Filter. */
 const LabAgents = (() => {
   const E = typeof LabEngine !== 'undefined' ? LabEngine : require('./engine.js');
+  const intake = typeof LabIntake !== 'undefined' ? LabIntake : require('./intake.js');
   const at = (day, hh, mm = 0) => day * 20 + (hh - 8) * 2 + Math.round(mm / 30);
 
-  // Kept only for backward-compatible demoProfiles() & check-agents.cjs tests
-  const DEVICES = ['Fume hood', 'Rotary evaporator', 'HPLC', 'UV-Vis spectrometer', 'NMR'];
   const DAY_NAMES = ['Mon W1', 'Tue W1', 'Wed W1', 'Thu W1', 'Fri W1', 'Mon W2', 'Tue W2', 'Wed W2', 'Thu W2', 'Fri W2'];
   const MEMBER_THEMES = [
     { accent: '#2dd4bf', secondary: '#38bdf8' },
@@ -79,6 +77,50 @@ const LabAgents = (() => {
     return formatted;
   }
 
+  const STOP_DEVICE_TRAIL = /\s+(?:on|for|at|from|by|before|until|due|in|this|next|every|monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri|morning|afternoon|evening|week|\d).*$/i;
+  const BAD_DEVICE_WORDS = /^(?:me|my|us|it|that|this|work|class|classes|lecture|lectures|meeting|doctor|appointment|hours?|hrs?|time|schedule|timetable|day|week|morning|afternoon)$/i;
+
+  /* Conclude ANY shared equipment/resource name from any lab/studio/engineering domain */
+  function extractOpenDevice(clause, sharedDevices = []) {
+    const raw = String(clause || '').trim().replace(/\bneed\s+to\s+(?=book\b|reserve\b|use\b|access\b|operate\b)/gi, '');
+    if (intake.planningHelp(raw)) return null;
+    const lower = raw.toLowerCase();
+
+    // 1. Match against already-discovered Dynamic Public Equipment Catalog (including synonyms)
+    for (const existing of sharedDevices) {
+      const exLow = existing.toLowerCase();
+      const core = exLow.replace(/\b(machine|instrument|system|rig|unit|device|station|spectrometer|thermal cycler|cluster)\b/g, '').trim();
+      if (lower.includes(exLow) || (core.length >= 3 && new RegExp(`\\b${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower))) {
+        return existing;
+      }
+    }
+
+    // 2. Open-domain linguistic patterns ("on the <X>", "use/need/book the <X>", "4 hours on <X>")
+    const patterns = [
+      /(?:hours?|hrs?|h)\s+(?:on|using|with|in|at)\s+(?:the\s+|a\s+|an\s+)?([A-Za-z0-9][\w\s/-]{1,34})/i,
+      /\b(?:on|using)\s+the\s+([A-Za-z0-9][\w\s/-]{1,34})/i,
+      /\b(?:use|book|reserve|need|run|access|operate)\s+(?:the\s+|a\s+|an\s+)?([A-Za-z0-9][\w\s/-]{1,34}?)(?=\s+(?:for|on|at|from|by|before|until|monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri|morning|afternoon|\d)|$)/i,
+      /\b(?:on)\s+([A-Z0-9][\w/-]*(?:\s+[A-Za-z0-9][\w/-]*){0,2})/
+    ];
+
+    for (const re of patterns) {
+      const m = raw.match(re);
+      if (!m || !m[1]) continue;
+      let candidate = m[1].replace(STOP_DEVICE_TRAIL, '').trim();
+      candidate = candidate.replace(/^(?:the|a|an|my|our)\s+/i, '').trim();
+      if (intake.invalidResource(candidate) || BAD_DEVICE_WORDS.test(candidate) || /^\d+\s*(?:hours?|hrs?|h)?$/i.test(candidate)) continue;
+      return canonicalizeDevice(candidate, sharedDevices);
+    }
+
+    // 3. Recognize common scientific / engineering / compute nouns anywhere in clause
+    const generalEquip = raw.match(/\b(3D\s*printer|laser\s*cutter|CNC(?:\s*mill)?|GPU(?:\s*cluster|\s*node|\s*server)?|oscilloscope|wind\s*tunnel|confocal\s*microscope|electron\s*microscope|optical\s*microscope|microscope|PCR(?:\s*machine|\s*thermal\s*cycler)?|qPCR|centrifuge|autoclave|incubator|flow\s*cytometer|fume\s*hood|rotary\s*evaporator|rotavap|HPLC|GC-MS|LC-MS|UV-Vis(?:\s*spectrometer)?|FTIR|NMR|XRD|SEM|TEM|spectrometer|glovebox|cleanroom\s*bay)\b/i);
+    if (generalEquip) {
+      return canonicalizeDevice(generalEquip[1], sharedDevices);
+    }
+
+    return null;
+  }
+
   function formatSlot(slot, duration = 0) {
     if (slot === undefined || slot === null) return 'Unscheduled';
     const day = Math.floor(slot / E.perDay);
@@ -90,26 +132,19 @@ const LabAgents = (() => {
   }
 
   /* Create a 100% blank, domain-agnostic member profile */
-  function createBlankProfile(index = 1) {
+  function createBlankProfile(index = 1, displayName = '') {
     const palette = MEMBER_THEMES[(index - 1) % MEMBER_THEMES.length];
-    const name = `Member ${index}`;
+    const name = (typeof displayName === 'string' && displayName.trim().replace(/\s+/g, ' ').slice(0,48)) || `Member ${index}`;
     return {
       id: `agent_${index}`,
       name,
       role: 'Researcher',
       labName: '',
       credits: 10,
-      theme: { accent: palette.accent, secondary: palette.secondary, initials: `M${index}` },
+      theme: { accent: palette.accent, secondary: palette.secondary, initials: initialsOf(name) },
       skills: [], // dynamically populated as LLM concludes instruments
       privateNotes: [],
-      chat: [
-        {
-          role: 'agent',
-          text: `Hi! Nothing is pre-set yet. Tell me your name or lab (optional), which shared equipment or resources you need, how long each step takes, and any busy hours or deadlines—I will conclude your setup and coordinate your schedule.`,
-          ts: Date.now(),
-          kind: 'greeting'
-        }
-      ],
+      chat: [],
       unavailable: [],
       preferences: { noBefore: null, finishBy: null, note: 'Flexible hours' },
       tasks: []
@@ -119,67 +154,6 @@ const LabAgents = (() => {
   /* Default general startup: starts with Member 1 blank (team grows via "+ Member", instruments via LLM) */
   function emptyProfiles() {
     return [createBlankProfile(1)];
-  }
-
-  /* Optional 1-click 3-student clash demonstration preset */
-  function demoProfiles() {
-    return [
-      {
-        id: 'agent_A', name: 'Aisha Rahman', role: 'PhD, year 3', labName: 'Shared Chemistry Lab', credits: 10,
-        theme: { accent: '#2dd4bf', secondary: '#38bdf8', initials: 'AR' },
-        skills: ['Fume hood', 'Rotary evaporator', 'HPLC', 'NMR'],
-        privateNotes: ['Supervisor wants thesis chapter 3 data before the 19th.', 'Feels burnt out, prefers to finish by 17:00.'],
-        chat: [
-          { role: 'agent', text: 'Hi Aisha. I have your 4 chapter-3 synthesis and characterization runs loaded. Tell me if anything changes this week.', ts: 1765674000000, kind: 'greeting' }
-        ],
-        unavailable: [
-          { day: 2, start: 12, end: 20, reason: 'Teaching assistant for first-year lab' },
-          { day: 7, start: 12, end: 20, reason: 'Teaching assistant for first-year lab' }
-        ],
-        preferences: { noBefore: null, finishBy: 18, note: 'Prefers to finish before 17:00' },
-        tasks: [
-          { id: 'A1', title: 'Synthesis of ligand batch 3', device: 'Fume hood', duration: 8, attendance: 'full', deps: [], preferred: at(0, 8), flexibility: 0.6, hard: false },
-          { id: 'A2', title: 'Solvent removal', device: 'Rotary evaporator', duration: 4, attendance: 'full', deps: ['A1'], preferred: at(0, 12), flexibility: 0.7, hard: false },
-          { id: 'A3', title: 'HPLC purity run for chapter 3', device: 'HPLC', duration: 12, attendance: 'edges', deps: ['A2'], preferred: at(1, 8), deadline: at(4, 18), flexibility: 0.4, hard: true },
-          { id: 'A4', title: 'NMR confirmation', device: 'NMR', duration: 2, attendance: 'full', deps: ['A3'], preferred: at(3, 13), flexibility: 0.5, hard: false }
-        ]
-      },
-      {
-        id: 'agent_W', name: 'Chen Wei Jie', role: 'Master\'s, year 1', labName: 'Shared Chemistry Lab', credits: 10,
-        theme: { accent: '#a78bfa', secondary: '#c084fc', initials: 'CW' },
-        skills: ['Fume hood', 'HPLC', 'UV-Vis spectrometer'],
-        privateNotes: ['Catalyst sample degrades about 48 hours after preparation.', 'Already failed this prep once last month.'],
-        chat: [
-          { role: 'agent', text: 'Hi Wei Jie. I prioritized your Pd catalyst HPLC run before Wednesday evening so the sample stays fresh.', ts: 1765674000000, kind: 'greeting' }
-        ],
-        unavailable: [
-          { day: 1, start: 12, end: 20, reason: 'Coursework class, Advanced Kinetics' },
-          { day: 6, start: 12, end: 20, reason: 'Coursework class, Advanced Kinetics' }
-        ],
-        preferences: { noBefore: null, finishBy: 20, note: 'Wants everything early in the week' },
-        tasks: [
-          { id: 'W1', title: 'Prepare Pd catalyst sample', device: 'Fume hood', duration: 6, attendance: 'full', deps: [], preferred: at(0, 8), flexibility: 0.5, hard: false },
-          { id: 'W2', title: 'HPLC activity test', device: 'HPLC', duration: 8, attendance: 'edges', deps: ['W1'], preferred: at(1, 8), deadline: at(2, 18), flexibility: 0.2, hard: true },
-          { id: 'W3', title: 'UV-Vis absorbance check', device: 'UV-Vis spectrometer', duration: 2, attendance: 'full', deps: ['W2'], preferred: at(2, 14), flexibility: 0.8, hard: false }
-        ]
-      },
-      {
-        id: 'agent_N', name: 'Nurul Huda', role: 'Undergraduate, final-year project', labName: 'Shared Chemistry Lab', credits: 10,
-        theme: { accent: '#fbbf24', secondary: '#fb7185', initials: 'NH' },
-        skills: ['Fume hood', 'UV-Vis spectrometer', 'NMR'],
-        privateNotes: ['Has lectures every weekday morning except Friday.', 'Part-time job on Thursday evenings.'],
-        chat: [
-          { role: 'agent', text: 'Hi Nurul. All morning lecture blocks are protected, and your isolated compound NMR is targeted before Friday.', ts: 1765674000000, kind: 'greeting' }
-        ],
-        unavailable: [0, 1, 2, 3, 5, 6, 7, 8].map(day => ({ day, start: 0, end: 8, reason: 'Lectures' })),
-        preferences: { noBefore: 8, finishBy: 18, note: 'Afternoons only, Mon-Thu' },
-        tasks: [
-          { id: 'N1', title: 'Plant extract preparation', device: 'Fume hood', duration: 4, attendance: 'full', deps: [], preferred: at(1, 12), flexibility: 0.7, hard: false },
-          { id: 'N2', title: 'UV-Vis of extract', device: 'UV-Vis spectrometer', duration: 4, attendance: 'full', deps: ['N1'], preferred: at(2, 13), flexibility: 0.6, hard: false },
-          { id: 'N3', title: 'NMR of isolated compound', device: 'NMR', duration: 2, attendance: 'full', deps: ['N2'], preferred: at(3, 13), deadline: at(4, 18), flexibility: 0.3, hard: true }
-        ]
-      }
-    ];
   }
 
   /* ---------- Privacy filter: only scheduling geometry leaves the agent ---------- */
@@ -224,9 +198,7 @@ const LabAgents = (() => {
   }
 
   function labFromPackets(packets, start = upcomingMondayIso(), outages = [], explicitDevices = null) {
-    const derived = explicitDevices ? [...explicitDevices] : collectDevices(packets, outages);
-    // Only fall back to DEVICES if callers like check-agents.cjs pass packets expecting non-empty validation
-    const devices = derived.length ? derived : [...DEVICES];
+    const devices = explicitDevices ? [...explicitDevices] : collectDevices(packets, outages);
     return {
       name: 'Shared workspace',
       start,
@@ -285,7 +257,7 @@ const LabAgents = (() => {
     );
   }
 
-  function beforeNegotiation(profiles = demoProfiles(), outages = []) {
+  function beforeNegotiation(profiles = emptyProfiles(), outages = []) {
     const packets = profiles.map(sharePacket);
     const drafts = Object.fromEntries(packets.map(p => [p.agent, soloDraft(p, outages)]));
     const slots = Object.assign({}, ...Object.values(drafts).map(d => d.slots));
@@ -309,6 +281,7 @@ const LabAgents = (() => {
       this.issuedIds = new Set(this.profile.tasks.map(task => task.id));
       this.state = 'Idle';
       this.pendingProposal = null;
+      this.scheduleContext = null;
       this.explanations = {};
     }
 
@@ -343,8 +316,66 @@ const LabAgents = (() => {
       return pkt;
     }
 
-    receiveConsultation(parsed, userUtterance, revisionOf) {
-      if (revisionOf && revisionOf !== this.pendingProposal?.id) {
+    // Handle the same conversational turn in the static app and Node server.
+    // Introductions belong to this member. Only confirmed drafts change bookings.
+    async consult(text, slots, catalog, parse, revisionOf, continuationOf) {
+      const intro = !revisionOf && intake.introduction(text);
+      const simple = intro && (!intro.rest || /^(?:I|my|what|when|can|could|show|tell|please|how|book|schedule|need|here|let|want|Monday|Tuesday|Wednesday|Thursday|Friday)\b/i.test(intro.rest));
+      const body = simple ? intro.rest : text;
+      const normalized = normalizeIntake(body);
+      const first = memberLabel(simple ? intro.name : this.profile.name);
+      const previous = revisionOf ? null : this.scheduleContext;
+      let parsed;
+      if (simple && !body) {
+        parsed = { intent:'chat', items:[], readback:'I’ll call you ' + intro.name + '. ' +
+          (previous?.prompt || (this.pendingProposal ? 'Your draft is still ready to review.' : 'What would you like to schedule?')) };
+      } else {
+        parsed = intake.planningHelp(normalized) || intake.schedule(normalized, previous, catalog, canonicalizeDevice);
+        if (!parsed && /\b(?:my schedule|my timetable)\b/i.test(body) &&
+            !/\b(?:need|use|using|book|reserve|busy|meeting|class|cancel|move|repeat|why|change|deadline|add|block|reschedule|remove|delete)\b/i.test(body)) {
+          const requested = intake.windows(normalized);
+          if (requested.length !== 1 || simple) {
+            const entries = this.profile.tasks.map(t => ({slot:slots[t.id], text:t.device + ' ' + formatSlot(slots[t.id], t.duration)}));
+            for (const u of this.profile.unavailable) entries.push({slot:u.day * 20 + u.start, text:'Busy ' + formatSlot(u.day * 20 + u.start, u.end - u.start)});
+            const lines = entries.filter(e => !requested.length || requested.some(w => !w.excluded && w.day === Math.floor(e.slot / 20)))
+              .sort((a,b) => (a.slot ?? Infinity) - (b.slot ?? Infinity)).map(e => e.text);
+            parsed = {intent:'ask', items:[], readback: lines.length ? 'Your schedule: ' + lines.join('; ') + '.'
+              : 'Nothing is scheduled' + (requested.length ? ' on those days' : ' yet') + '. Which equipment, days and session lengths would you like?'};
+          }
+        }
+        if (!parsed) {
+          const request = /\b(?:I (?:need|have|want to (?:use|book))|book|reserve|busy|unavailable)\b/i.test(body)
+            ? body.replace(/\bmy (?:schedule|timetable)\b/gi, 'my plan') : body;
+          parsed = await parse(request);
+        }
+      }
+      if (revisionOf || continuationOf) this.checkDraft(revisionOf || continuationOf);
+      const prompt = parsed.clarify;
+      if (!/^Member \d+$/i.test(first) && ((simple && body) || parsed.context !== undefined || parsed.requestText)) {
+        const field = parsed.clarify ? 'clarify' : 'readback';
+        if (parsed[field]) parsed[field] = first + ', ' + parsed[field].replace(/^Your |^Nothing |^Please |^Which |^How |^What |^To plan |^Draft:/, word =>
+          word === 'Draft:' ? 'here’s the draft:' : word.toLowerCase());
+      }
+      const consultation = this.receiveConsultation(parsed, text, revisionOf, continuationOf);
+      if (simple) {
+        this.profile.name = intro.name;
+        if (this.profile.theme) this.profile.theme.initials = initialsOf(intro.name);
+      }
+      if (!revisionOf && body) {
+        if (parsed.planningWeek !== undefined) {
+          // Asking for instructions must not overwrite a draft or partial answers.
+          if (!this.pendingProposal && !previous?.periods.length) {
+            this.scheduleContext = { periods:[], week:parsed.planningWeek || previous?.week, prompt:parsed.readback };
+          }
+        } else this.scheduleContext = parsed.context ? {...parsed.context, prompt} : null;
+      }
+      return { consultation, parsedSource:parsed.source };
+    }
+
+    receiveConsultation(parsed, userUtterance, revisionOf, continuationOf) {
+      const previous = continuationOf ? this.pendingProposal : null;
+      const expected = revisionOf || continuationOf;
+      if (expected && expected !== this.pendingProposal?.id) {
         throw Error('This draft has changed. Review the current request.');
       }
       const nowTs = Date.now();
@@ -366,7 +397,28 @@ const LabAgents = (() => {
       } else if (invalidTime) {
         parsed = { clarify: 'Use half-hour increments between 0.5 and 10 hours per session.' };
       }
-      const readback = parsed.readback || parsed.clarify || 'Tell me what shared equipment, durations, or constraints you have.';
+      let requestText = String(parsed.requestText || userUtterance || '').trim();
+      let readback = parsed.readback || parsed.clarify || 'Tell me what shared equipment, durations, or constraints you have.';
+      let draftItems = items;
+      let spokenReply;
+      // A second spoken turn can add information, but never replace a draft
+      // or silently turn a correction into another booking.
+      if (previous && !parsed.clarify && items.length && intent !== 'ask' && intent !== 'chat') {
+        const all = [...previous.items, ...items];
+        const additive = all.every(item => ['identity','add_task','unavailable'].includes(item.kind));
+        const sameKind = items.some(item => previous.items.some(old => old.kind === item.kind));
+        const explicit = /^(?:and|also|then|plus|another)\b/i.test(requestText);
+        if (!additive || (sameKind && !explicit) || all.filter(item => item.kind === 'identity').length > 1) {
+          parsed = { clarify: 'I kept your current draft. Use Edit to change it, or confirm or discard it first.' };
+        } else {
+          const strip = text => text.replace(/^Draft:\s*/i, '').replace(/(^|;\s*)\(\d+\)\s*/g, '$1')
+            .replace(/\s*Confirm to apply\?\s*$/i, '').trim();
+          draftItems = all;
+          spokenReply = 'Added to your draft. ' + strip(readback) + ' Review the full draft before confirming.';
+          readback = 'Draft: ' + strip(previous.readback) + ' ' + strip(readback) + ' Confirm to apply?';
+          requestText = previous.requestText + (explicit ? ' ' : ' and ') + requestText;
+        }
+      }
 
       if (parsed.clarify || !items.length || intent === 'ask' || intent === 'chat') {
         this.state = this.pendingProposal ? 'ReadBack' : 'Idle';
@@ -377,9 +429,9 @@ const LabAgents = (() => {
 
       this.pendingProposal = {
         id: 'prop-' + nowTs + '-' + this.profile.chat.length,
-        requestText: String(userUtterance || '').trim(),
+        requestText,
         intent,
-        items: clone(items),
+        items: clone(draftItems),
         readback,
         confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.9,
         source: parsed.source || 'llm'
@@ -393,7 +445,7 @@ const LabAgents = (() => {
         proposalId: this.pendingProposal.id,
         source: parsed.source || 'llm'
       });
-      return { state: this.state, requiresConfirm: true, reply: readback, proposal: clone(this.pendingProposal) };
+      return { state: this.state, requiresConfirm: true, reply: readback, spokenReply, proposal: clone(this.pendingProposal) };
     }
 
     /* Confirm ReadBack -> update private memory & register newly concluded devices into `sharedCatalog` */
@@ -708,6 +760,9 @@ const LabAgents = (() => {
         const issues = scheduleIssues(result);
         const summary = [
           count + ' of ' + this.profile.tasks.length + ' steps placed.',
+          ...this.profile.tasks.filter(t => finalSlots[t.id] !== undefined)
+            .sort((a,b) => finalSlots[a.id] - finalSlots[b.id])
+            .map(t => t.device + ' ' + formatSlot(finalSlots[t.id], t.duration) + '.'),
           ...movedLines,
           count < this.profile.tasks.length ? 'Review unscheduled steps.' : '',
           issues ? 'Needs review: ' + issues + '.' : '',
@@ -731,6 +786,20 @@ const LabAgents = (() => {
       [result.missedDeadlines?.length, 'missed deadlines']
     ];
     return problems.filter(([count]) => count).map(([count, label]) => label + ': ' + count).join(', ');
+  }
+
+  // Interpret common English dictation variants without changing the editable transcript.
+  function normalizeIntake(message) {
+    const digits = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
+    return String(message || '').trim()
+      .replace(/\b(my name is\s+)([a-z])([a-z]+)\b/gi, (_, intro, initial, rest) => intro + initial.toUpperCase() + rest)
+      .replace(/\b(my name is\s+[a-z]+)\s+(?=i\s+(?:need|want|have|would)\b)/gi, '$1, ')
+      .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\s+and a half hours?\b/gi,
+        (_, n) => (Number.isNaN(Number(n)) ? digits.indexOf(n.toLowerCase()) : Number(n)) + 0.5 + ' hours')
+      .replace(/\b(?:half an hour|half hour|thirty minutes|30 minutes)\b/gi, '0.5 hours')
+      .replace(/\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b(?=\s*(?:hours?|hrs?|am|pm|a\.m\.|p\.m\.))/gi,
+        n => String(digits.indexOf(n.toLowerCase())))
+      .replace(/(\d)\s*([ap])\.m\./gi, '$1 $2m');
   }
 
   function detectHours(text) {
@@ -762,7 +831,7 @@ const LabAgents = (() => {
   // Read the destination independently of any old date or time in the request.
   function changeDestination(text, target, action, currentSlots) {
     let dest = text.split(/\binstead of\b/)[0];
-    // W1 and W2 are also task IDs in the built-in demo.
+    // W1 and W2 are also task IDs.
     if (/^w[12]$/i.test(target.id)) dest = dest.replace(/\bw[12]\b/, '');
     const to = dest.match(/\b(?:to|for)\s+(?=(?:next\s+(?:week\s+(?:on\s+)?)?)?(?:mon|tue|wed|thu|fri|sat|sun))/);
     if (to) dest = dest.slice(to.index + to[0].length);
@@ -800,7 +869,7 @@ const LabAgents = (() => {
 
   // Match changes before generic intake so "move the scanner" cannot add a booking.
   function localChange(profile, text, device, currentSlots = {}) {
-    // Calendar labels such as "Wed W2" are dates, even when a demo task has the ID W2.
+    // Calendar labels such as "Wed W2" are dates, even when a task has the ID W2.
     const lower = text.toLowerCase().replace(/\b((?:mon|tue|wed|thu|fri)[a-z]*)\s+w([12])\b/g, '$1 week $2');
     const clarify = message => ({ intent: 'chat', items: [], clarify: message, source: 'local' });
     if (/^(?:what|when|why|how|which|where|who|show|list|explain)\b/.test(lower)) {
@@ -873,8 +942,8 @@ const LabAgents = (() => {
   }
 
   return {
-    DEVICES, DAY_NAMES, at, upcomingMondayIso, canonicalizeDevice, collectDevices,
-    detectHours, localChange, prepareProfiles, memberLabel, scheduleIssues, formatSlot, createBlankProfile, emptyProfiles, demoProfiles, freeWindows, sharePacket,
+    DAY_NAMES, at, upcomingMondayIso, canonicalizeDevice, extractOpenDevice, collectDevices,
+    normalizeIntake, detectHours, localChange, prepareProfiles, memberLabel, scheduleIssues, formatSlot, createBlankProfile, emptyProfiles, freeWindows, sharePacket,
     labFromPackets, soloDraft, findClashes, deadlineMisses, beforeNegotiation,
     AuraAgent, createAgents
   };

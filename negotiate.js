@@ -1,6 +1,6 @@
 /* LabPal Negotiation Engine & Agent-to-Agent Protocol Referee.
    Enforces strict no-free-text JSON envelopes, multi-round credit bidding,
-   engine.js hard rule verification, Clash Explorer scenes, and baseline metrics. */
+   engine.js hard rule verification and conflict resolution. */
 const LabNegotiate = (() => {
   const E = typeof LabEngine !== 'undefined' ? LabEngine : require('./engine.js');
   const A = typeof LabAgents !== 'undefined' ? LabAgents : require('./agents.js');
@@ -77,11 +77,6 @@ const LabNegotiate = (() => {
     }
   }
 
-  function clockStr(baseMs, offsetSec) {
-    const d = new Date(baseMs + offsetSec * 1000);
-    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  }
-
   /* Compute 5-day Week-1 + 5-day Week-2 equipment pressure heatmap strictly over dynamically concluded devices */
   function buildPressureMap(sharedLab, slots, activeDevices = null) {
     const devList = activeDevices || sharedLab?.devices || [];
@@ -117,7 +112,6 @@ const LabNegotiate = (() => {
     const timeline = [];
     const clashScenes = [];
     let msgSeq = 1;
-    let stepSec = 0;
 
     const agentMap = Object.fromEntries(agents.map(ag => [ag.id, ag]));
     const shortName = id => A.memberLabel(agentMap[id]?.profile.name || id);
@@ -130,7 +124,7 @@ const LabNegotiate = (() => {
         from,
         to,
         type,
-        ts: Math.floor((startedAt + stepSec * 1000) / 1000),
+        ts: Math.floor(Date.now() / 1000),
         body
       });
       rawLog.push(env);
@@ -138,14 +132,13 @@ const LabNegotiate = (() => {
         timeline.push({
           id: env.id,
           round,
-          time: clockStr(startedAt, stepSec),
+          time: Date.now(),
           from,
           to,
           type,
           summary
         });
       }
-      stepSec += 2;
       return env;
     }
 
@@ -162,7 +155,7 @@ const LabNegotiate = (() => {
       packets.push(pkt);
       emit(0, ag.id, 'coordinator', 'JOIN', {
         agent: pkt.agent, skills: pkt.skills, windows: pkt.windows, requests: pkt.requests, credits: pkt.credits
-      }, `${shortName(ag.id)}'s agent joined session (${pkt.requests.length} lab requests, ${pkt.credits} credits)`);
+      }, `${shortName(ag.id)}’s agent joined with ${pkt.requests.length} request${pkt.requests.length === 1 ? '' : 's'}.`);
 
       const draft = A.soloDraft(pkt, outages);
       soloSlotsByAgent[ag.id] = { ...draft.slots };
@@ -185,7 +178,7 @@ const LabNegotiate = (() => {
       timeline.push({
         id: 'sys-detect',
         round: 0,
-        time: clockStr(startedAt, stepSec++),
+        time: Date.now(),
         from: 'coordinator',
         to: 'all',
         type: 'CLASH',
@@ -388,7 +381,7 @@ const LabNegotiate = (() => {
     timeline.push({
       id: 'sys-done',
       round: roundsUsed,
-      time: clockStr(startedAt, stepSec),
+      time: Date.now(),
       from: 'coordinator',
       to: 'all',
       type: 'PLAN',
@@ -416,80 +409,6 @@ const LabNegotiate = (() => {
     };
   }
 
-  /* Compare 4 methods dynamically on whatever equipment & tasks the LLM concluded */
-  function compareBaselines(profiles = A.demoProfiles(), outages = [], sharedDevices = []) {
-    const packets = profiles.map(A.sharePacket);
-    const totalRequests = packets.reduce((sum, p) => sum + p.requests.length, 0);
-    const dynamicDevices = A.collectDevices(packets, outages, sharedDevices);
-    if (!totalRequests || !dynamicDevices.length) return null;
-    const sharedLab = A.labFromPackets(packets, A.upcomingMondayIso(), outages, dynamicDevices);
-
-    // 1. Uncoordinated solo drafts
-    const solo = A.beforeNegotiation(profiles, outages);
-
-    // 2. First-Come-First-Served (Student A locks all, then W, then N)
-    const fcfsSlots = {};
-    const fcfsBlocks = [...outages];
-    for (const p of packets) {
-      const draft = A.soloDraft(p, fcfsBlocks);
-      Object.assign(fcfsSlots, draft.slots);
-      for (const r of p.requests) {
-        if (draft.slots[r.id] !== undefined) {
-          fcfsBlocks.push({ device: r.device, start: draft.slots[r.id], end: draft.slots[r.id] + r.duration });
-        }
-      }
-    }
-
-    // 3. Central Greedy (existing engine.js without private preferences or credits)
-    const central = E.schedule(sharedLab);
-
-    // 4. AURA Multi-Agent Negotiation
-    const auraAgents = A.createAgents(profiles);
-    const aura = runNegotiation(auraAgents, { outages, commitToAgents: true });
-
-    function avgPreferenceCost(slots) {
-      const fresh = A.createAgents(profiles);
-      let total = 0;
-      for (const ag of fresh) {
-        const c = ag.scoreAssignment(slots);
-        total += Number.isFinite(c) ? c : 60;
-      }
-      return Math.round((total / fresh.length) * 10) / 10;
-    }
-
-    return {
-      uncoordinated: {
-        label: 'Uncoordinated requests',
-        clashes: solo.clashes.length,
-        deadlineMisses: solo.misses.length,
-        avgDisruptionCost: 0,
-        privacyPreserved: true
-      },
-      fcfs: {
-        label: 'First-come, first-served',
-        clashes: A.findClashes(packets, fcfsSlots).length,
-        deadlineMisses: A.deadlineMisses(packets, fcfsSlots).length,
-        avgDisruptionCost: avgPreferenceCost(fcfsSlots),
-        privacyPreserved: true
-      },
-      centralGreedy: {
-        label: 'Central greedy scheduler',
-        clashes: A.findClashes(packets, central.slots).length,
-        deadlineMisses: A.deadlineMisses(packets, central.slots).length,
-        avgDisruptionCost: avgPreferenceCost(central.slots),
-        privacyPreserved: false
-      },
-      auraNegotiation: {
-        label: 'LabPal negotiating agents',
-        clashes: aura.remainingClashes.length,
-        deadlineMisses: aura.missedDeadlines.length,
-        avgDisruptionCost: avgPreferenceCost(aura.finalSlots),
-        privacyPreserved: true,
-        rounds: aura.roundsUsed
-      }
-    };
-  }
-
-  return { validateEnvelope, runNegotiation, buildPressureMap, compareBaselines };
+  return { validateEnvelope, runNegotiation, buildPressureMap };
 })();
 if (typeof module !== 'undefined') module.exports = LabNegotiate;

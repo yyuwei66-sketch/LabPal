@@ -10,6 +10,8 @@ const E = require('./engine.js');
 const A = require('./agents.js');
 const N = require('./negotiate.js');
 const LLM = require('./llm.cjs');
+const Live = require('./live.js');
+const { geminiKey } = require('./local-key.cjs');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -22,11 +24,10 @@ const MIME = {
 };
 
 function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
-  let isDemoPreset = JSON.stringify(initialProfiles) === JSON.stringify(A.demoProfiles());
   let agents = A.createAgents(initialProfiles);
   let outages = [];
-  let labStart = isDemoPreset ? '2026-12-14' : A.upcomingMondayIso();
-  let labName = isDemoPreset ? 'Shared Chemistry Lab' : '';
+  let labStart = A.upcomingMondayIso();
+  let labName = initialProfiles.find(p => p.labName)?.labName || '';
   // Dynamic Public Equipment Catalog — starts 100% empty [] unless initialProfiles already contain tasks/skills!
   let sharedDevices = A.collectDevices(agents.map(a => a.sharePacket()), outages);
   let negotiation = N.runNegotiation(agents, { outages, sharedDevices, startDate: labStart, commitToAgents: true, announceInChat: false });
@@ -116,7 +117,6 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
       labStart,
       labName: labName || 'New Shared Workspace',
       formattedDates,
-      isDemoPreset,
       totalTasksCount,
       readyAgentsCount,
       workflowStage,
@@ -143,8 +143,7 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
         timeline: negotiation.timeline,
         rawLog: negotiation.rawLog,
         pressureMap: negotiation.pressureMap
-      },
-      baselines: N.compareBaselines(currentProfilesSnapshot, outages, sharedDevices)
+      }
     };
   }
 
@@ -160,10 +159,10 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
       }
       if (concludedLab) labName = concludedLab;
     },
-    addMember() {
+    addMember(name) {
       let nextNum = agents.length + 1;
       while (agents.some(a => a.id === `agent_${nextNum}`)) nextNum++;
-      const newAg = new A.AuraAgent(A.createBlankProfile(nextNum));
+      const newAg = new A.AuraAgent(A.createBlankProfile(nextNum, name));
       agents.push(newAg);
       recompute(null);
       return buildClientState(newAg.id);
@@ -190,7 +189,6 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
     },
     replaceProfiles(newProfiles, viewerId) {
       const next = A.prepareProfiles(newProfiles, labStart);
-      isDemoPreset = false;
       agents = next.agents;
       sharedDevices = next.devices;
       labName = newProfiles.find(p => p.labName)?.labName || 'Custom Workspace';
@@ -198,18 +196,7 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
       recompute(null);
       return buildClientState(viewerId || agents[0].id);
     },
-    loadPreset(viewerId) {
-      isDemoPreset = true;
-      labStart = '2026-12-14';
-      labName = 'Shared Chemistry Lab';
-      agents = A.createAgents(A.demoProfiles());
-      sharedDevices = [...A.DEVICES];
-      outages = [];
-      recompute(null);
-      return buildClientState(viewerId && agents.some(a => a.id === viewerId) ? viewerId : 'agent_A');
-    },
     reset(viewerId) {
-      isDemoPreset = false;
       labStart = A.upcomingMondayIso();
       labName = '';
       agents = A.createAgents(A.emptyProfiles());
@@ -245,20 +232,37 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function createAppServer() {
+function createAppServer({ liveKey, issueToken = Live.issueToken } = {}) {
   const store = createWorkspaceState();
+  const getLiveKey = () => liveKey ?? geminiKey();
 
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
+      // Keep the server key on this machine. Do not expose a token issuer to
+      // external origins or hosted copies of the static app.
+      const local = req.socket.remoteAddress === '127.0.0.1' &&
+        /^(?:localhost|127\.0\.0\.1):\d+$/.test(req.headers.host);
+      if (url.pathname === '/api/live-token' && req.method === 'POST') {
+        if (!local || req.headers.origin !== 'http://' + req.headers.host || req.headers['x-labpal-live'] !== 'start') {
+          return sendJson(res,403,{error:'Local Gemini Live access unavailable.'});
+        }
+        const key = getLiveKey();
+        if (!key) return sendJson(res,403,{error:'Gemini Live is not configured.'});
+        try {
+          const token = await issueToken(key, AbortSignal.timeout(10000));
+          return sendJson(res,200,{token});
+        } catch { return sendJson(res,502,{error:'Could not create a Gemini Live session.'}); }
+      }
 
       if (url.pathname === '/api/state' && req.method === 'GET') {
         const viewerId = url.searchParams.get('agent') || '';
-        return sendJson(res, 200, store.buildClientState(viewerId));
+        return sendJson(res, 200, {...store.buildClientState(viewerId), localLive:local && !!getLiveKey()});
       }
 
       if (url.pathname === '/api/member/add' && req.method === 'POST') {
-        return sendJson(res, 200, { state: store.addMember() });
+        const body = await readJsonBody(req);
+        return sendJson(res, 200, { state: store.addMember(body.name) });
       }
 
       if (url.pathname === '/api/consult' && req.method === 'POST') {
@@ -268,17 +272,15 @@ function createAppServer() {
         if (!text) return sendJson(res, 400, { error: 'Enter or speak a message first.' });
 
         const currentState = store.buildClientState(ag.id);
-        const parsed = await LLM.consultPartner(
-          ag,
-          text,
-          currentState.negotiation.finalSlots,
-          store.getSharedDevices(),
-          store.getLabName()
-        );
-        const consultation = ag.receiveConsultation(parsed, text, body.revisionOf);
+        const slots = currentState.negotiation.finalSlots;
+        const catalog = store.getSharedDevices();
+        const { consultation, parsedSource } = await ag.consult(text, slots, catalog,
+          message => body.live === true ? LLM.localParseUtterance(ag, message, slots, catalog)
+            : LLM.consultPartner(ag, message, slots, catalog, store.getLabName()),
+          body.revisionOf, body.continuationOf);
         return sendJson(res, 200, {
           consultation,
-          parsedSource: parsed.source,
+          parsedSource,
           state: store.buildClientState(ag.id)
         });
       }
@@ -293,7 +295,7 @@ function createAppServer() {
           for (const out of confirmed.outageRequests || []) {
             store.pushOutage(out);
           }
-          const spokenSummary = store.recompute(ag.id);
+          const spokenSummary = store.recompute(ag.id) || confirmed.applied.join(' ');
           return sendJson(res, 200, {
             accepted: true,
             applied: confirmed.applied,
@@ -361,17 +363,16 @@ function createAppServer() {
         return res.end(mp3);
       }
 
-      if (url.pathname === '/api/preset' && req.method === 'POST') {
-        const body = await readJsonBody(req);
-        return sendJson(res, 200, { state: store.loadPreset(body.agentId) });
-      }
-
       if ((url.pathname === '/api/reset' || url.pathname === '/api/empty') && req.method === 'POST') {
         const body = await readJsonBody(req);
         return sendJson(res, 200, { state: store.reset(body.agentId) });
       }
 
-      let rel = url.pathname === '/' ? '/index.html' : url.pathname;
+      const rel = url.pathname === '/' ? '/index.html' : url.pathname;
+      if (!['/index.html', '/style.css', '/appearance.js', '/app.js', '/agents.js', '/engine.js',
+        '/intake.js', '/negotiate.js', '/live.js', '/voice.js'].includes(rel)) {
+        return sendJson(res, 404, {error: 'Not found'});
+      }
       const safePath = path.normalize(path.join(__dirname, rel));
       if (!safePath.startsWith(__dirname) || !fs.existsSync(safePath) || fs.statSync(safePath).isDirectory()) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -393,7 +394,13 @@ if (require.main === module) {
   const { server } = createAppServer();
   const llm = LLM.getLlmStatus();
   server.listen(port, '127.0.0.1', () => {
-    console.log(`LabPal server running at http://localhost:${port}`);
+    const address = 'http://127.0.0.1:' + server.address().port + '/';
+    console.log('LabPal server running at ' + address);
+    console.log('Gemini Live key ' + (geminiKey() ? 'configured' : 'not configured'));
+    if (process.platform === 'win32' && process.argv.includes('--open')) {
+      const explorer = path.join(process.env.SystemRoot, 'explorer.exe');
+      require('node:child_process').execFile(explorer, [address], {windowsHide:true}, () => {});
+    }
     console.log(`Partner engine: ${llm.provider} (${llm.model})`);
   });
 }

@@ -8,8 +8,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { readWindowsUserKey } = require('./local-key.cjs');
 const E = require('./engine.js');
 const A = require('./agents.js');
+const intake = require('./intake.js');
 
 const CANDIDATE_MODELS = [
   process.env.OPENROUTER_MODEL,
@@ -31,27 +33,12 @@ let activeModel = CANDIDATE_MODELS[0];
 let lastAuthError = null;
 let authProbeStarted = false;
 
-/* Read the CURRENT Windows user-level variable straight from the registry.
-   A running process inherits a stale copy of environment variables from the app that
-   launched it, so after you replace a key in PowerShell the old value would still be
-   used until that app restarts. The registry always holds the latest value. */
-function readWindowsUserKey() {
-  if (process.platform !== 'win32') return null;
-  try {
-    const out = execFileSync('reg.exe', ['query', 'HKCU\\Environment', '/v', 'OPENROUTER_API_KEY'], {
-      encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']
-    });
-    const m = out.match(/OPENROUTER_API_KEY\s+REG_(?:EXPAND_)?SZ\s+(\S+)/i);
-    return m ? m[1].trim() : null;
-  } catch { return null; }
-}
-
 function resolveApiKey() {
   if (keyChecked) return cachedKey;
   keyChecked = true;
 
   // 1. Freshest source on Windows: the registry value, not the stale inherited process copy
-  const fresh = readWindowsUserKey();
+  const fresh = readWindowsUserKey('OPENROUTER_API_KEY');
   if (fresh) {
     cachedKey = fresh;
     return cachedKey;
@@ -128,7 +115,7 @@ function setRuntimeApiKey(newKey) {
 function getLlmStatus() {
   // If a key problem was reported, re-read the registry: the user may have just replaced the key.
   if (lastAuthError) {
-    const fresh = readWindowsUserKey();
+    const fresh = readWindowsUserKey('OPENROUTER_API_KEY');
     if (fresh && fresh !== cachedKey) {
       cachedKey = fresh;
       keyChecked = true;
@@ -180,48 +167,7 @@ function detectAllDays(text) {
   return days;
 }
 
-const STOP_DEVICE_TRAIL = /\s+(?:on|for|at|from|by|before|until|due|in|this|next|every|monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri|morning|afternoon|evening|week|\d).*$/i;
-const BAD_DEVICE_WORDS = /^(?:me|my|us|it|that|this|work|class|classes|lecture|lectures|meeting|doctor|appointment|hours?|hrs?|time|schedule|timetable|day|week|morning|afternoon)$/i;
-
-/* Conclude ANY shared equipment/resource name from any lab/studio/engineering domain */
-function extractOpenDevice(clause, sharedDevices = []) {
-  const raw = String(clause || '').trim();
-  const lower = raw.toLowerCase();
-
-  // 1. Match against already-discovered Dynamic Public Equipment Catalog (including synonyms)
-  for (const existing of sharedDevices) {
-    const exLow = existing.toLowerCase();
-    const core = exLow.replace(/\b(machine|instrument|system|rig|unit|device|station|spectrometer|thermal cycler|cluster)\b/g, '').trim();
-    if (lower.includes(exLow) || (core.length >= 3 && new RegExp(`\\b${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower))) {
-      return existing;
-    }
-  }
-
-  // 2. Open-domain linguistic patterns ("on the <X>", "use/need/book the <X>", "4 hours on <X>")
-  const patterns = [
-    /(?:hours?|hrs?|h)\s+(?:on|using|with|in|at)\s+(?:the\s+|a\s+|an\s+)?([A-Za-z0-9][\w\s/-]{1,34})/i,
-    /\b(?:on|using)\s+the\s+([A-Za-z0-9][\w\s/-]{1,34})/i,
-    /\b(?:use|book|reserve|need|run|access|operate)\s+(?:the\s+|a\s+|an\s+)?([A-Za-z0-9][\w\s/-]{1,34}?)(?=\s+(?:for|on|at|from|by|before|until|monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri|morning|afternoon|\d)|$)/i,
-    /\b(?:on)\s+([A-Z0-9][\w/-]*(?:\s+[A-Za-z0-9][\w/-]*){0,2})/
-  ];
-
-  for (const re of patterns) {
-    const m = raw.match(re);
-    if (!m || !m[1]) continue;
-    let candidate = m[1].replace(STOP_DEVICE_TRAIL, '').trim();
-    candidate = candidate.replace(/^(?:the|a|an|my|our)\s+/i, '').trim();
-    if (!candidate || BAD_DEVICE_WORDS.test(candidate) || /^\d+\s*(?:hours?|hrs?|h)?$/i.test(candidate)) continue;
-    return A.canonicalizeDevice(candidate, sharedDevices);
-  }
-
-  // 3. Recognize common scientific / engineering / compute nouns anywhere in clause
-  const generalEquip = raw.match(/\b(3D\s*printer|laser\s*cutter|CNC(?:\s*mill)?|GPU(?:\s*cluster|\s*node|\s*server)?|oscilloscope|wind\s*tunnel|confocal\s*microscope|electron\s*microscope|optical\s*microscope|microscope|PCR(?:\s*machine|\s*thermal\s*cycler)?|qPCR|centrifuge|autoclave|incubator|flow\s*cytometer|fume\s*hood|rotary\s*evaporator|rotavap|HPLC|GC-MS|LC-MS|UV-Vis(?:\s*spectrometer)?|FTIR|NMR|XRD|SEM|TEM|spectrometer|glovebox|cleanroom\s*bay)\b/i);
-  if (generalEquip) {
-    return A.canonicalizeDevice(generalEquip[1], sharedDevices);
-  }
-
-  return null;
-}
+const extractOpenDevice = A.extractOpenDevice;
 
 /* Extract user name, role, or lab/workspace domain if introduced in conversation */
 function extractIdentity(text) {
@@ -283,8 +229,6 @@ function parseMultiClauseIntake(text, profile, sharedDevices = []) {
   }
   if (buf.trim()) clauses.push({ text: buf.trim(), seq: pendingSeq });
 
-  let taskCursorDay = 0;
-
   for (const c of clauses) {
     const cl = c.text;
     const lower = cl.toLowerCase();
@@ -304,14 +248,12 @@ function parseMultiClauseIntake(text, profile, sharedDevices = []) {
     const durMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)/);
     if (dev) {
       if (!liveCatalog.includes(dev)) liveCatalog.push(dev);
-      const hrs = durMatch ? Number(durMatch[1]) : 2;
       const dlMatch = lower.match(/\b(?:by|before|until|due|expires?|degrades?)\s+(?:on\s+)?(monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri)/);
       const dlDay = dlMatch ? detectDay(dlMatch[1] + (/next week|week\s*2/.test(lower) ? ' week 2' : '')) : null;
-      let prefDay = days.find(d => d !== dlDay);
-      if (prefDay === undefined) {
-        prefDay = (days.length && !dlMatch) ? days[0] : Math.min(9, c.seq ? taskCursorDay + 1 : taskCursorDay);
-      }
-      taskCursorDay = prefDay;
+      const prefDay = days.find(d => d !== dlDay);
+      const missing = intake.missingBooking(cl, dev, durMatch, prefDay);
+      if (missing) return missing;
+      const hrs = Number(durMatch[1]);
       const startFrom = /afternoon/.test(lower) ? '13:00' : (hours.from || '08:00');
       const title = inferTaskTitle(cl, dev);
       const hard = Boolean(dlDay !== null || /\b(must|urgent|hard|expire|degrade|deadline)\b/.test(lower));
@@ -368,7 +310,11 @@ function describeChainContext(task, profile, currentSlots) {
 }
 
 function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices = []) {
-  const text = String(userText || '').trim();
+  const text = A.normalizeIntake(userText);
+  const help = intake.planningHelp(text);
+  if (help) return help;
+  const partial = intake.schedule(text, null, sharedDevices, A.canonicalizeDevice);
+  if (partial?.clarify) return partial;
   const lower = text.toLowerCase();
   const priv = agent.getPrivateState();
   const p = priv.profile;
@@ -456,6 +402,7 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
 
   // 3. Multi-clause open-domain intake (identity + arbitrary equipment + sequential 'then' chains + busy blocks)
   const multi = parseMultiClauseIntake(text, p, sharedDevices);
+  if (multi.clarify) return multi;
   if (multi.items.length >= 1) {
     const numbered = multi.descriptions.map((d, i) => `(${i + 1}) ${d}`).join('; ');
     return {
@@ -511,7 +458,7 @@ CORE ARCHITECTURAL PRINCIPLE — NOTHING IS PRE-CONFIGURED IN ADVANCE:
 3. DYNAMIC PUBLIC EQUIPMENT CATALOG DISCOVERED SO FAR: ${JSON.stringify(sharedDevices)}
    - If the user refers to equipment already in that catalog (including synonyms/abbreviations, e.g. "PCR machine" matching "PCR Thermal Cycler", or "3D print rig" matching "3D Printer"), use the EXACT catalog string in "device" so multi-agent clash detection aligns across team members!
    - If the user requests a brand-new shared instrument/resource not yet in the catalog, conclude a clean, concise canonical name (e.g. "Confocal Microscope", "A100 GPU Node", "3D Printer", "HPLC") in "device".
-   - If the user asks to schedule work without naming what shared equipment/resource they need, ask a concise question in "clarify".
+   - Keep the experiment title separate from equipment. Never guess equipment, duration, day or start time. If one is missing, ask for that detail in "clarify" and return no items.
 4. PRIVACY RULE: You ONLY know ${p.name}'s private memory below. Any "private_reason" stays strictly private and is stripped before multi-agent negotiation.
 5. VOICE & QUALITY: In "readback", write a warm, thoughtful 3-to-4 sentence plain-text spoken response (no markdown asterisks).
 

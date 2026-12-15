@@ -6,10 +6,10 @@ const LLM = require('./llm.cjs');
 const { createWorkspaceState } = require('./server.cjs');
 
 // 1. Unified AuraAgent class
-const demoProfiles = A.demoProfiles();
-const demoAgents = A.createAgents(demoProfiles);
-assert.equal(demoAgents.length, 3);
-for (const ag of demoAgents) assert.ok(ag instanceof A.AuraAgent);
+const testProfiles = require('./tests/fixtures.cjs').profiles();
+const testAgents = A.createAgents(testProfiles);
+assert.equal(testAgents.length, 3);
+for (const ag of testAgents) assert.ok(ag instanceof A.AuraAgent);
 
 // 2. Strict Agent-to-Agent Envelope Validator blocks free-text leaks
 assert.throws(() => N.validateEnvelope({
@@ -29,7 +29,8 @@ assert.deepEqual(initialState.devices, [], 'Zero pre-configured instruments on s
 assert.equal(initialState.directory.length, 1, 'Starts with 1 generic blank member');
 assert.equal(initialState.directory[0].name, 'Member 1');
 assert.equal(initialState.totalTasksCount, 0);
-assert.equal(initialState.baselines, null);
+assert.equal(blankStore.loadPreset, undefined);
+assert.deepEqual(A.labFromPackets([]).devices, []);
 assert.deepEqual(initialState.negotiation.pressureMap, {});
 const blankJson = JSON.stringify(initialState);
 for (const forbidden of ['Fume hood', 'Rotary evaporator', 'HPLC', 'UV-Vis', 'NMR', 'Aisha', 'Wei Jie', 'Nurul', 'XMUM']) {
@@ -71,9 +72,8 @@ assert.equal(afterMember2.negotiation.remainingClashesCount, 0, 'Negotiated 3D P
 assert.deepEqual(afterMember2.negotiation.auditErrors, []);
 assert.ok(!JSON.stringify(blankStore.buildClientState('agent_2').viewer).toLowerCase().includes('class'), 'Leo private class block never leaked to Maya');
 
-// 5. 1-Click Demo Preset + Privacy Isolation + Outage Renegotiation
-const store = createWorkspaceState();
-store.loadPreset('agent_A');
+// 5. Privacy Isolation + Outage Renegotiation
+const store = createWorkspaceState(testProfiles);
 const agA = store.getAgent('agent_A');
 const utterance = 'I have a private doctor appointment Monday morning from 8 to 12.';
 const parsed = LLM.localParseUtterance(agA, utterance, store.buildClientState('agent_A').negotiation.finalSlots, store.getSharedDevices());
@@ -104,6 +104,9 @@ assert.deepEqual(outageRes.state.negotiation.auditErrors, []);
 const fs = require('node:fs');
 const html = fs.readFileSync('./index.html', 'utf8');
 const js = fs.readFileSync('./app.js', 'utf8');
+assert.doesNotMatch(html + js, /load demo preset|\/api\/preset|demoProfiles|benchmarkTable/i);
+assert.equal(A.emptyProfiles()[0].chat.length, 0);
+assert.ok(outageRes.state.negotiation.timeline.every(event => event.time <= Date.now()));
 const ids = [...js.matchAll(/\$\('([^']+)'\)/g)].map(m => m[1]);
 const missing = ids.filter(id => !html.includes(`id="${id}"`) && !js.includes(`id="${id}"`));
 assert.deepEqual(missing, [], 'Missing DOM IDs: ' + missing.join(', '));

@@ -7,20 +7,22 @@ LabPal helps a team schedule work on shared equipment. Each member describes tas
 **[Open LabPal online](https://yyuwei66-sketch.github.io/LabPal/)** or open `index.html` locally in Edge or Chrome. Keep the project files together.
 
 1. Start with one member and an empty schedule. Describe a task in English, including the equipment, duration and preferred time. Review the assistant's summary before confirming.
-2. Select **+ Member** to add a teammate. Switch between members to enter their requests.
-3. Open **Negotiation** to review conflicts and **Calendar** to check the schedule.
+2. Choose **Add member**, enter an optional display name and select **Create agent**. Choose a personal agent to enter that member's requests.
+3. Open **Team calendar** to see confirmed bookings. The member's schedule beside the chat includes their personal blocks. In **Negotiation**, inspect offers and responses for overlapping requests.
 
-To explore a worked example, select **Load Demo Preset** in an empty workspace. It loads three researchers with competing bookings. **Start Empty** clears the current workspace. The browser demo stores workspace data in memory, so refreshing starts a new workspace.
+One browser tab can represent a team. Anyone using that workspace can switch between members. Use fictional names and requests for demonstrations. The online version does not sync workspaces across devices.
 
-For a custom dataset, open **Memory → Import Custom Workspace Scenario (JSON)** and edit the example profiles.
+The browser keeps the workspace in memory until you refresh. The local server keeps its workspace until it restarts. To clear the workspace for all members, open **Memory & settings** and select **Reset workspace**.
 
 ## Appearance
 
-Choose **Appearance** in the top bar. Select **System**, **Light** or **Dark**, then choose a font and accent. **Match member** follows the active member's color. Changes apply immediately. The browser remembers appearance preferences when local storage is available.
+Choose **Appearance** in the sidebar. Select **System**, **Light** or **Dark**, then choose a font and accent. **Match member** follows the active member's color. Changes apply immediately. The browser remembers appearance preferences when local storage is available.
 
 ## Browser and server modes
 
-GitHub Pages runs the scheduler and rule-based assistant in your browser without an API key. If you enter an OpenRouter key in **Memory**, the browser keeps it in session storage and sends model requests directly to OpenRouter. Charges apply to the key you provide.
+GitHub Pages runs the scheduler and rule-based assistant in your browser without an API key. If you enter an OpenRouter key in **Memory & settings**, the browser keeps it in session storage and sends model requests directly to OpenRouter. Charges apply to the key you provide.
+
+**Gemini Live** on GitHub Pages requires your own Gemini key and microphone access. It uses the key to request a temporary token from Google for the call. Usage may be billed. For local calls, the server can read `GEMINI_API_KEY` from the environment. Keep keys out of the repository.
 
 For server-side OpenRouter requests, set `OPENROUTER_API_KEY` in your environment. With Node.js installed, run the following command in the project folder.
 
@@ -44,4 +46,8 @@ Keep the terminal open and visit `http://localhost:3000` on that computer.
 node check.cjs
 node check-agents.cjs
 node check-negotiation.cjs
+node check-bookings.cjs
+node check-intake.cjs
+node check-voice.cjs
+node check-live-key.cjs
 ```

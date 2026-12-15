@@ -1,7 +1,4 @@
-/* LabPal · General-Purpose Multi-Agent Scheduling Frontend
-   - Starts with 1 blank member ("Member 1") and 0 pre-configured instruments ([]).
-   - LLM concludes member identity, domain, shared equipment catalog, tasks & rules.
-   - Displays live 4-step workflow bar and builds Calendar/Heatmap strictly from concluded resources. */
+/* LabPal · Shared scheduling workspace */
 'use strict';
 
 (() => {
@@ -11,27 +8,51 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  const paths = {
+    team:'M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM3 20v-1a6 5 0 0 1 6-5h4a6 5 0 0 1 6 5v1M18 5a3 3 0 0 1 0 6M21 14q2 1 2 5',
+    exchange:'M3 8H20L16 4M21 16H4L8 20',
+    arrow:'M4 12H20M14 6L20 12L14 18',
+    panel:'M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4ZM9 4V20',
+    chat:'M20.5 11.5a8.5 8.5 0 0 1-8.7 8.5q-2 0-4-1L3 20.5l1.4-4.7A8.8 8.8 0 1 1 20.5 11.5ZM8.5 10h7M8.5 14H13',
+    calendar:'M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5ZM7 3V7M17 3V7M3 10H21M7 14H8M12 14H13M7 17H8',
+    branches:'M8 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM21 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM14.5 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM5.5 8.5C5.5 14 12 10 12 15.5M18.5 8.5C18.5 14 12 10 12 15.5',
+    plus:'M5 12H19M12 5V19', close:'M6 6L18 18M6 18L18 6',
+    sun:'M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0ZM12 2V4M12 20V22M2 12H4M20 12H22M5 5L6.5 6.5M17.5 17.5L19 19M5 19L6.5 17.5M17.5 6.5L19 5',
+    settings:'M3 6H8M12 6H21M3 18H8M12 18H21M3 12H14M18 12H21M12 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM12 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+    edit:'M4 16L16 4Q17 3 18 4L20 6Q21 7 20 8L8 20L3 21ZM14 6L18 10',
+    sound:'M3 9H7L12 5V19L7 15H3ZM16 9Q19 12 16 15M19 6Q25 12 19 18',
+    mute:'M3 9H7L12 5V19L7 15H3ZM16 9L22 15M22 9L16 15',
+    agenda:'M4 5H18Q20 5 20 7V19Q20 21 18 21H6Q4 21 4 19ZM8 3V7M16 3V7M8 12H16M8 16H13',
+    mic:'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0ZM5.5 11A6.5 6.5 0 0 0 18.5 11M12 18V21',
+    wave:'M3 10V14M7.5 6V18M12 3V21M16.5 8V16M21 10V14',
+    phone:'M4 3H8L10 8L7.5 10.5Q9.5 14.5 13.5 16.5L16 14L21 16V20Q20 22 16 21Q5 18 3 7Q2.5 4 4 3Z',
+    up:'M12 20V4M5 11L12 4L19 11', stop:'M6 6H18V18H6Z',
+    clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7V12L15.5 14',
+    box:'M3 7L12 2L21 7V17L12 22L3 17ZM3 7L12 12L21 7M12 12V22M7.5 4.5L16.5 9.5',
+    list:'M9 6H21M9 12H21M9 18H21M3 6H4M3 12H4M3 18H4'
+  };
+  const icon = key => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`;
+  for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', icon(el.dataset.icon));
+
   let activeAgentId = 'agent_1';
-  let logMode = 'plain';
   let planMode = 'after';
-  let calScope = 'personal';
+  let calScope = 'public';
   let calGroup = 'device';
   let selectedClashIdx = 0;
   let ttsEnabled = true;
   let useLocalFallback = false;
+  let hasLiveServer = false;
   let appState = null;
   let liveStatusNote = '';
-  let manualFullOrb = false;
 
   let visualMode = 'Idle';
-  let audioCtx = null;
-  let analyser = null;
-  let micStream = null;
-  let ttsAudioEl = null;
-  let freqData = new Uint8Array(64);
-  let recognition = null;
-  let isRecording = false;
-  let syntheticEnergy = 0;
+  const freqData = new Uint8Array(64);
+  let dictationBase = '';
+  let originalDictation = '';
+  function clearOriginal() {
+    originalDictation = '';
+    $('restoreDictation').hidden = true;
+  }
 
   let availableVoices = [];
   let selectedVoiceURI = '';
@@ -57,7 +78,7 @@
     }
     if (/natural|neural/i.test(name)) s += 120;
     if (/google/i.test(name)) s += 65;
-    if (!v.localService) s += 20;
+    if (v.localService) s += 600;
     return s;
   }
 
@@ -67,7 +88,7 @@
     availableVoices = raw
       .filter(v => (v.lang || '').toLowerCase().startsWith('en'))
       .sort((a, b) => scoreVoice(b, voiceGender) - scoreVoice(a, voiceGender));
-    if ((forceReselect || !selectedVoiceURI) && availableVoices.length) {
+    if ((forceReselect || !availableVoices.some(v => v.voiceURI === selectedVoiceURI)) && availableVoices.length) {
       selectedVoiceURI = availableVoices[0].voiceURI;
     }
   }
@@ -78,7 +99,6 @@
 
   /* ---------- Browser-side store (powers GitHub Pages static link & offline mode) ---------- */
   const localStore = (() => {
-    let isDemoPreset = false;
     let labStart = A.upcomingMondayIso();
     let labName = '';
     let agents = A.createAgents(A.emptyProfiles());
@@ -127,33 +147,7 @@
       return out;
     }
 
-    const STOP_TRAIL = /\s+(?:on|for|at|from|by|before|until|due|in|this|next|every|monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri|morning|afternoon|evening|week|\d).*$/i;
-    const BAD_WORDS = /^(?:me|my|us|it|that|this|work|class|classes|lecture|lectures|meeting|doctor|appointment|hours?|hrs?|time|schedule|timetable|day|week|morning|afternoon)$/i;
-
-    function extractOpenDeviceBrowser(clause, catalog) {
-      const raw = String(clause || '').trim();
-      const low = raw.toLowerCase();
-      for (const ex of catalog) {
-        const exLow = ex.toLowerCase();
-        const core = exLow.replace(/\b(machine|instrument|system|rig|unit|device|station|spectrometer|thermal cycler|cluster)\b/g, '').trim();
-        if (low.includes(exLow) || (core.length >= 3 && new RegExp(`\\b${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(low))) return ex;
-      }
-      const patterns = [
-        /(?:hours?|hrs?|h)\s+(?:on|using|with|in|at)\s+(?:the\s+|a\s+|an\s+)?([A-Za-z0-9][\w\s/-]{1,34})/i,
-        /\b(?:on|using)\s+the\s+([A-Za-z0-9][\w\s/-]{1,34})/i,
-        /\b(?:use|book|reserve|need|run|access|operate)\s+(?:the\s+|a\s+|an\s+)?([A-Za-z0-9][\w\s/-]{1,34}?)(?=\s+(?:for|on|at|from|by|before|until|monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri|morning|afternoon|\d)|$)/i,
-        /\b(?:on)\s+([A-Z0-9][\w/-]*(?:\s+[A-Za-z0-9][\w/-]*){0,2})/
-      ];
-      for (const re of patterns) {
-        const m = raw.match(re);
-        if (!m || !m[1]) continue;
-        let cand = m[1].replace(STOP_TRAIL, '').replace(/^(?:the|a|an|my|our)\s+/i, '').trim();
-        if (!cand || BAD_WORDS.test(cand) || /^\d+\s*(?:hours?|hrs?|h)?$/i.test(cand)) continue;
-        return A.canonicalizeDevice(cand, catalog);
-      }
-      const gen = raw.match(/\b(3D\s*printer|laser\s*cutter|CNC(?:\s*mill)?|GPU(?:\s*cluster|\s*node|\s*server)?|oscilloscope|wind\s*tunnel|confocal\s*microscope|electron\s*microscope|microscope|PCR(?:\s*machine|\s*thermal\s*cycler)?|qPCR|centrifuge|autoclave|incubator|fume\s*hood|rotary\s*evaporator|rotavap|HPLC|GC-MS|LC-MS|UV-Vis(?:\s*spectrometer)?|FTIR|NMR|XRD|SEM|TEM|spectrometer|glovebox)\b/i);
-      return gen ? A.canonicalizeDevice(gen[1], catalog) : null;
-    }
+    const extractOpenDeviceBrowser = A.extractOpenDevice;
 
     function extractIdentityBrowser(text) {
       const out = {};
@@ -187,7 +181,6 @@
       }
       if (buf.trim()) clauses.push({ text: buf.trim(), seq });
 
-      let cursorDay = 0;
       for (const c of clauses) {
         const cl = c.text, l = cl.toLowerCase();
         const days = detectDaysInClause(cl);
@@ -204,12 +197,12 @@
         const durMatch = l.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)/);
         if (dev) {
           if (!liveCat.includes(dev)) liveCat.push(dev);
-          const hrs = durMatch ? Number(durMatch[1]) : 2;
           const dlMatch = l.match(/\b(?:by|before|until|due|expires?|degrades?)\s+(?:on\s+)?(monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri)/);
           const dlDay = dlMatch ? (detectDaysInClause(dlMatch[1] + (/next week|week\s*2/.test(l) ? ' week 2' : ''))[0] ?? null) : null;
-          let prefDay = days.find(d => d !== dlDay);
-          if (prefDay === undefined) prefDay = (days.length && !dlMatch) ? days[0] : Math.min(9, c.seq ? cursorDay + 1 : cursorDay);
-          cursorDay = prefDay;
+          const prefDay = days.find(d => d !== dlDay);
+          const missing = LabIntake.missingBooking(cl, dev, durMatch, prefDay);
+          if (missing) return missing;
+          const hrs = Number(durMatch[1]);
           const purpose = cl.match(/\bfor\s+([a-zA-Z0-9][\w\s-]{2,24}?)(?=\s+(?:on|by|before|until|from|at|monday|tuesday|wednesday|thursday|friday|morning|afternoon)|$)/i);
           const title = (purpose && !/^\d/.test(purpose[1])) ? purpose[1].trim().replace(/^./, x => x.toUpperCase()) : `${dev} session`;
           const hard = Boolean(dlDay !== null || /\b(must|urgent|hard|expire|degrade|deadline)\b/.test(l));
@@ -222,8 +215,9 @@
       return { items, descriptions };
     }
 
-    function richLocalParse(ag, text, slots) {
-      const lower = String(text || '').trim().toLowerCase();
+    function richLocalParse(ag, message, slots) {
+      const text = A.normalizeIntake(message);
+      const lower = text.toLowerCase();
       const priv = ag.getPrivateState();
       const p = priv.profile;
       const first = A.memberLabel(p.name);
@@ -269,6 +263,7 @@
       }
 
       const compound = parseCompoundIntake(text);
+      if (compound.clarify) return compound;
       if (compound.items.length >= 1) {
         return {
           intent: compound.items.some(x => x.kind === 'add_task') ? 'add_task' : 'add_constraint',
@@ -348,7 +343,6 @@
         labStart,
         labName: labName || 'New Shared Workspace',
         formattedDates: E.dates({ start: labStart }),
-        isDemoPreset,
         totalTasksCount,
         readyAgentsCount,
         workflowStage,
@@ -377,26 +371,27 @@
           timeline: neg.timeline,
           rawLog: neg.rawLog,
           pressureMap: neg.pressureMap
-        },
-        baselines: N.compareBaselines(profSnap, outages, sharedDevices)
+        }
       };
     }
 
     return {
       getState: id => snapshot(id),
       negotiate: id => ({ spokenSummary: recompute(id), state: snapshot(id) }),
-      addMember() {
+      addMember(name) {
         let nextNum = agents.length + 1;
         while (agents.some(a => a.id === `agent_${nextNum}`)) nextNum++;
-        const newAg = new A.AuraAgent(A.createBlankProfile(nextNum));
+        const newAg = new A.AuraAgent(A.createBlankProfile(nextNum, name));
         agents.push(newAg);
         recompute(null);
         return { state: snapshot(newAg.id) };
       },
-      async consult(id, text, revisionOf) {
+      async consult(id, text, revisionOf, continuationOf, liveCall) {
         const ag = agents.find(a => a.id === id) || agents[0];
-        const parsed = await browserOpenRouterConsult(ag, text, neg.finalSlots);
-        const consultation = ag.receiveConsultation(parsed, text, revisionOf);
+        const slots = neg.finalSlots;
+        const { consultation } = await ag.consult(text, slots, sharedDevices,
+          message => liveCall ? richLocalParse(ag, message, slots) : browserOpenRouterConsult(ag, message, slots),
+          revisionOf, continuationOf);
         return { consultation, state: snapshot(ag.id) };
       },
       confirm(id, accept, proposalId) {
@@ -407,7 +402,7 @@
           for (const d of conf.discoveredDevices || []) if (!sharedDevices.includes(d)) sharedDevices.push(d);
           if (conf.labName) labName = conf.labName;
           for (const out of conf.outageRequests || []) outages.push(out);
-          const spokenSummary = recompute(ag.id);
+          const spokenSummary = recompute(ag.id) || conf.applied.join(' ');
           return { accepted: true, spokenSummary, state: snapshot(ag.id) };
         }
         const d = ag.discardProposal();
@@ -429,7 +424,6 @@
       },
       setProfiles(profiles, id) {
         const next = A.prepareProfiles(profiles, labStart);
-        isDemoPreset = false;
         agents = next.agents;
         sharedDevices = next.devices;
         labName = profiles.find(p => p.labName)?.labName || 'Custom Workspace';
@@ -437,23 +431,12 @@
         recompute(null);
         return { state: snapshot(id || agents[0].id) };
       },
-      loadPreset(id) {
-        isDemoPreset = true;
-        labStart = '2026-12-14';
-        labName = 'Shared Chemistry Lab';
-        agents = A.createAgents(A.demoProfiles());
-        sharedDevices = [...A.DEVICES];
-        outages = [];
-        recompute(null);
-        return { state: snapshot(id && agents.some(a => a.id === id) ? id : 'agent_A') };
-      },
       setApiKey(key, id) {
         sessionApiKey = String(key || '').trim();
         try { sessionStorage.setItem('labpal_or_key', sessionApiKey); } catch { /* ignore */ }
         return { state: snapshot(id) };
       },
       reset() {
-        isDemoPreset = false;
         labStart = A.upcomingMondayIso();
         labName = '';
         agents = A.createAgents(A.emptyProfiles());
@@ -472,7 +455,11 @@
       try {
         const r = await fetch(`/api/state?agent=${encodeURIComponent(agentId)}`);
         const ct = r.headers.get('content-type') || '';
-        if (r.ok && ct.includes('application/json')) return await r.json();
+        if (r.ok && ct.includes('application/json')) {
+          const state = await r.json();
+          hasLiveServer = !!state.localLive;
+          return state;
+        }
         if (appState) throw Error('Workspace unavailable. Try again.');
         useLocalFallback = true;
       } catch (err) {
@@ -496,244 +483,181 @@
       if (!r.ok) throw Error(data.error || 'Request failed');
       return data;
     }
-    if (path === '/api/member/add') return localStore.addMember();
-    if (path === '/api/consult') return await localStore.consult(body.agentId, body.text, body.revisionOf);
+    if (path === '/api/member/add') return localStore.addMember(body.name);
+    if (path === '/api/consult') return await localStore.consult(body.agentId, body.text, body.revisionOf, body.continuationOf, body.live);
     if (path === '/api/confirm') return localStore.confirm(body.agentId, body.accept, body.proposalId);
     if (path === '/api/outage') return localStore.addOutage(body.agentId, body.device, body.day, body.fromSlot, body.toSlot);
     if (path === '/api/memory/delete') return localStore.deleteMemory(body.agentId, body.kind, body.index);
     if (path === '/api/profiles') return localStore.setProfiles(body.profiles, body.agentId);
-    if (path === '/api/preset') return localStore.loadPreset(body.agentId);
     if (path === '/api/apikey') return localStore.setApiKey(body.apiKey, body.agentId);
     if (path === '/api/negotiate') return localStore.negotiate(body.agentId);
     if (path === '/api/reset') return localStore.reset();
     return { state: localStore.getState(body.agentId) };
   }
 
-  /* ---------- Voice Synthesis ---------- */
-  let speechGeneration = 0;
-  async function speak(text) {
-    if (!ttsEnabled || !text) return;
-    stopSpeaking();
-    const generation = speechGeneration;
+  /* ---------- Voice call, dictation and readback ---------- */
+  function voiceAvailable() {
+    return appState && !document.hidden && !$('view-overview').hidden &&
+      !document.querySelector('dialog[open]');
+  }
 
-    if (!useLocalFallback && appState?.llm?.connected && location.protocol.startsWith('http')) {
-      try {
-        const r = await fetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, agentId: activeAgentId, gender: voiceGender })
-        });
-        if (r.status === 200 && (r.headers.get('content-type') || '').includes('audio')) {
-          const blob = await r.blob();
-          if (generation !== speechGeneration) return;
-          const url = URL.createObjectURL(blob);
-          ttsAudioEl = new Audio(url);
-          audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-          if (audioCtx.state === 'suspended') await audioCtx.resume();
-          if (generation !== speechGeneration) return;
-          const src = audioCtx.createMediaElementSource(ttsAudioEl);
-          analyser = audioCtx.createAnalyser();
-          analyser.fftSize = 128;
-          src.connect(analyser);
-          analyser.connect(audioCtx.destination);
-          freqData = new Uint8Array(analyser.frequencyBinCount);
+  function keepText(text) {
+    if (text) $('askInput').value = [$('askInput').value, text].filter(Boolean).join(' ');
+  }
 
-          if (visualMode !== 'ReadBack' && visualMode !== 'Listening') setOrbMode('Speaking');
-          syntheticEnergy = 0.65;
-          ttsAudioEl.onended = () => {
-            URL.revokeObjectURL(url);
-            analyser = null;
-            ttsAudioEl = null;
-            syntheticEnergy = 0;
-            syncModeFromState();
-          };
-          await ttsAudioEl.play();
-          return;
-        }
-      } catch { /* fall through */ }
+  function lastReply() {
+    const chat = appState?.viewer.profile.chat;
+    const last = chat?.at(-1);
+    return last?.role === 'agent' && chat.some(m => m.role === 'user') ? last.text : '';
+  }
+
+  function outputError(message, preview = false) {
+    const notice = $(preview ? 'testVoiceNotice' : 'voiceNotice');
+    if (!notice) return;
+    notice.hidden = !message;
+    notice.textContent = message;
+  }
+
+  function voiceCloudActive() {
+    return !useLocalFallback && appState?.llm?.connected && location.protocol.startsWith('http');
+  }
+
+  const live = LabLive.create({
+    render: () => voice.render(),
+    audible: () => ttsEnabled,
+    error: message => outputError(message),
+    context: () => ({name:appState.viewer.profile.name, devices:appState.devices}),
+    consult: message => submitConsultation(message, null, true, true),
+    async token(signal) {
+      const r = await fetch('/api/live-token', {method:'POST',headers:{'X-LabPal-Live':'start'},signal});
+      const data = await r.json();
+      if (!r.ok || !data.token) throw Error('Session unavailable');
+      return data.token;
     }
+  });
 
-    if (generation !== speechGeneration || !window.speechSynthesis) return;
-    try {
+  const voice = LabVoice.create({
+    recognize: row => LabIntake.recognize(row, appState.viewer.profile.name),
+    cleanSpeech: LabIntake.cleanSpeech,
+    available: voiceAvailable,
+    busy: () => busy,
+    canSpeak: preview => preview ? !document.hidden && $('briefingDrawer').open : ttsEnabled && voiceAvailable(),
+    outputError,
+    cloudEnabled: voiceCloudActive,
+    async cloudAudio(text, signal) {
+      const r = await fetch('/api/tts', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+        body: JSON.stringify({ text, agentId: activeAgentId, gender: voiceGender })
+      });
+      return r.status === 200 && r.headers.get('content-type')?.includes('audio') ? r.blob() : null;
+    },
+    utterance(text, retry) {
       refreshVoices();
       const u = new SpeechSynthesisUtterance(text);
-      const chosen = availableVoices.find(v => v.voiceURI === selectedVoiceURI) || availableVoices[0];
+      const chosen = retry
+        ? availableVoices.find(v => v.localService && v.voiceURI !== selectedVoiceURI)
+        : availableVoices.find(v => v.voiceURI === selectedVoiceURI) || availableVoices[0];
       if (chosen) u.voice = chosen;
-      const isNatural = chosen && /natural|neural|google/i.test(chosen.name);
-      u.rate = isNatural ? 1.01 : 0.99;
-      u.pitch = isNatural ? 1.0 : (voiceGender === 'male' ? 0.94 : 1.02);
-      u.onstart = () => {
-        if (visualMode !== 'ReadBack' && visualMode !== 'Listening') setOrbMode('Speaking');
-        syntheticEnergy = 0.6;
-      };
-      u.onend = () => {
-        syntheticEnergy = 0;
-        syncModeFromState();
-      };
-      u.onerror = () => {
-        syntheticEnergy = 0;
-        syncModeFromState();
-      };
-      window.speechSynthesis.speak(u);
-    } catch { /* ignore */ }
-  }
-
-  function stopSpeaking() {
-    speechGeneration++;
-    if (ttsAudioEl) {
-      try { ttsAudioEl.pause(); } catch { /* ignore */ }
-      ttsAudioEl = null;
-    }
-    if (window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
-    }
-    syntheticEnergy = 0;
-  }
-
-  /* ---------- Microphone & Speech Recognition ---------- */
-  async function startMicAnalyser(session) {
-    try {
-      if (!navigator.mediaDevices?.getUserMedia) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (recognition !== session || !isRecording) {
-        stream.getTracks().forEach(t => t.stop());
-        return;
-      }
-      micStream = stream;
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === 'suspended') await audioCtx.resume();
-      const source = audioCtx.createMediaStreamSource(micStream);
-      analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 128;
-      source.connect(analyser);
-      freqData = new Uint8Array(analyser.frequencyBinCount);
-    } catch { /* optional */ }
-  }
-
-  function stopMicAnalyser() {
-    if (micStream) {
-      micStream.getTracks().forEach(t => t.stop());
-      micStream = null;
-    }
-    analyser = null;
-  }
-
-  function cancelRecording() {
-    if (recognition) {
-      recognition.onresult = recognition.onend = recognition.onerror = null;
-      try { recognition.abort(); } catch { /* already stopped */ }
-      recognition = null;
-    }
-    isRecording = false;
-    stopMicAnalyser();
-    updateRecordingButtons(false);
-  }
-
-  function toggleVoiceInput() {
-    if (busy || editor.open) return;
-    stopSpeaking();
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (isRecording) {
-      if (recognition) try { recognition.stop(); } catch { cancelRecording(); }
-      stopMicAnalyser();
-      updateRecordingButtons(false);
+      u.lang = chosen?.lang || 'en-US';
+      const natural = chosen && /natural|neural|google/i.test(chosen.name);
+      u.rate = natural ? 1.01 : 0.99;
+      u.pitch = natural ? 1 : (voiceGender === 'male' ? 0.94 : 1.02);
+      return u;
+    },
+    begin(mode) {
       liveStatusNote = '';
-      syncModeFromState();
+      clearOriginal();
+      if (mode === 'dictation') dictationBase = $('askInput').value;
       renderChatFeed();
-      return;
-    }
-
-    if (!SR) {
-      liveStatusNote = 'Speech recognition is unavailable here — type your message below.';
-      renderChatFeed();
-      $('askInput').focus();
-      return;
-    }
-
-    isRecording = true;
-    updateRecordingButtons(true);
-    setOrbMode('Listening');
-    liveStatusNote = 'Listening…';
-    renderChatFeed();
-    recognition = new SR();
-    startMicAnalyser(recognition);
-    const previous = $('askInput').value;
-    recognition.lang = 'en-US';
-    recognition.interimResults = true;
-    recognition.continuous = false;
-
-    let finalTranscript = '';
-    recognition.onresult = ev => {
-      let interim = '';
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const chunk = ev.results[i][0].transcript;
-        if (ev.results[i].isFinal) finalTranscript += chunk;
-        else interim += chunk;
+    },
+    keep(mode, text, raw) {
+      if (mode === 'call') keepText(text);
+      if (mode === 'dictation' && raw !== text) {
+        originalDictation = [dictationBase, raw].filter(Boolean).join(' ');
+        $('restoreDictation').hidden = false;
       }
-      const combined = (finalTranscript || interim).trim();
-      if (combined) $('askInput').value = [previous, combined].filter(Boolean).join(' ');
-    };
-
-    recognition.onerror = () => {
-      cancelRecording();
-      $('askInput').value = previous;
-      liveStatusNote = 'Voice input failed. Try again or type your message.';
-      syncModeFromState();
+    },
+    send: text => submitConsultation(text, null, true),
+    error(message) {
+      liveStatusNote = message;
       renderChatFeed();
-    };
-
-    recognition.onend = () => {
-      const captured = finalTranscript ? [previous, finalTranscript].filter(Boolean).join(' ').trim() : '';
-      recognition = null;
-      if (!captured) $('askInput').value = previous;
-      isRecording = false;
-      stopMicAnalyser();
-      updateRecordingButtons(false);
-      liveStatusNote = '';
-      if (captured) submitConsultation(captured);
-      else {
-        syncModeFromState();
-        renderChatFeed();
+    },
+    render(mode, text, speaking, waiting, started) {
+      if (live.active) {
+        mode = 'call';
+        speaking = started = live.speaking;
+        text = live.caption;
       }
-    };
+      const call = mode === 'call', dictating = mode === 'dictation';
+      const mic = $('micBtn'), orb = $('orbStage'), input = $('askInput');
+      mic.classList.toggle('recording', dictating);
+      mic.title = dictating ? 'Stop dictation' : 'Dictate text';
+      mic.setAttribute('aria-label', mic.title);
+      mic.setAttribute('aria-pressed', String(dictating));
+      mic.innerHTML = icon(dictating ? 'stop' : 'mic');
+      orb.title = call ? 'End voice call' : 'Start voice call';
+      orb.setAttribute('aria-label', orb.title);
+      orb.setAttribute('aria-pressed', String(call));
+      $('voiceEntry').hidden = !!mode;
+      const replay = !live.active && !busy && !speaking && !dictating && !!lastReply();
+      $('voiceReplay').hidden = !replay || call;
+      $('callReplay').hidden = !replay || !call || !!text;
+      $('voiceReplay').textContent = $('callReplay').textContent = ttsEnabled ? 'Replay reply' : 'Unmute & replay';
+      $('voicePanel').hidden = !mode && !speaking;
+      $('voiceStop').hidden = !mode;
+      $('voiceStop').textContent = call ? 'End call' : 'Stop dictation';
+      $('voiceInterrupt').hidden = !speaking;
+      $('voiceSend').hidden = live.active || !call || speaking;
+      $('voiceSend').disabled = busy || !LabVoice.canSend(text);
+      $('voiceCue').textContent = live.active ? (!live.ready ? 'Connecting to Gemini Live…'
+        : speaking ? 'Gemini Live · Talk to interrupt' : busy ? 'Gemini Live · Checking schedule'
+        : ttsEnabled ? 'Gemini Live · Listening' : 'Gemini Live · Sound off')
+        : dictating ? 'Dictating · Stop to review before sending'
+        : speaking && !started ? 'Preparing audio…'
+        : speaking ? (call ? 'Speaking · Talk to interrupt' : 'LabPal is speaking')
+        : call && !ttsEnabled ? 'Listening · Spoken replies off'
+        : waiting ? 'Still listening · Continue when ready'
+        : busy ? 'Thinking · You can keep talking'
+        : text ? 'Listening · Pause to send' : 'Call active · Listening';
+      const line = $('callTranscript');
+      line.hidden = !call || !text;
+      line.textContent = call ? text : '';
+      line.scrollTop = line.scrollHeight;
+      input.readOnly = dictating || live.active;
+      mic.disabled = busy || live.active;
+      $('sendBtn').disabled = busy || dictating || live.active;
+      $('correctName').disabled = busy || dictating || live.active;
+      if (dictating) {
+        input.value = [dictationBase, text].filter(Boolean).join(' ');
+        input.scrollLeft = input.scrollWidth;
+      }
+      if (speaking) setOrbMode(started ? 'Speaking' : 'Thinking');
+      else if (mode && (!busy || text)) setOrbMode('Listening');
+      else if (!busy) syncModeFromState();
+    }
+  });
 
-    try { recognition.start(); } catch { recognition.onerror(); }
+  function exitVoice() {
+    live.close();
+    voice.close();
+    if ($('liveDialog').open) $('liveDialog').close();
   }
 
-  function updateRecordingButtons(rec) {
-    $('micBtn').classList.toggle('recording', rec);
+  function bindVoiceCleanup() {
+    document.addEventListener('visibilitychange', () => { if (document.hidden) exitVoice(); });
+    window.addEventListener('pagehide', exitVoice);
+    $('appearanceBtn').addEventListener('click', exitVoice, true);
+    $('briefingBtn').addEventListener('click', exitVoice, true);
+    $('closeDrawerBtn').addEventListener('click', exitVoice, true);
   }
 
   function setOrbMode(mode) {
     visualMode = mode;
     const chip = $('orbStateChip');
-    chip.className = 'state-chip';
-    if (mode === 'Idle') {
-      chip.hidden = true;
-      chip.textContent = '';
-    } else {
-      chip.hidden = false;
-      if (mode === 'Listening') {
-        chip.classList.add('listening');
-        chip.textContent = 'Listening…';
-      } else if (mode === 'Thinking') {
-        chip.textContent = 'Concluding Resources & Constraints…';
-      } else if (mode === 'ReadBack') {
-        chip.classList.add('readback');
-        chip.textContent = 'Confirm Below';
-      } else if (mode === 'Negotiating') {
-        chip.textContent = 'Negotiating…';
-      } else if (mode === 'Speaking') {
-        chip.textContent = 'LabPal Speaking…';
-      }
-    }
-
-    const askBar = $('askForm');
-    if (askBar) {
-      const active = mode === 'Listening' || mode === 'Speaking' || mode === 'Thinking' || mode === 'Negotiating';
-      askBar.classList.toggle('vibrating', active);
-    }
-    renderWorkflowBar();
+    chip.hidden = mode === 'Idle';
+    chip.textContent = {Listening:'Listening', Thinking:'Thinking…', ReadBack:'Review draft',
+      Negotiating:'Coordinating…', Speaking:'Speaking'}[mode] || '';
+    $('askForm').classList.toggle('active', ['Listening','Speaking'].includes(mode));
   }
 
   function syncModeFromState() {
@@ -742,148 +666,49 @@
     else setOrbMode('Idle');
   }
 
-  /* ---------- 60fps Canvas Engine ---------- */
+  // Successive tilted ellipses form the listening indicator. The mic changes its radius.
   function startCanvasEngine() {
-    const orbCanvas = $('orbCanvas');
-    const waveCanvas = $('waveCanvas');
-    const barCanvas = $('barWaveCanvas');
-    const octx = orbCanvas.getContext('2d');
-    const wctx = waveCanvas.getContext('2d');
-    const bctx = barCanvas.getContext('2d');
-    let t = 0;
-    let smoothLevel = 0.08;
-
-    function hexToRgb(hex) {
-      const n = parseInt((hex || '#38bdf8').replace('#', ''), 16);
-      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-    }
-
-    function drawWave(ctx, W, H, r1, g1, b1, r2, g2, b2, ampScale) {
-      const midY = H / 2;
-      ctx.clearRect(0, 0, W, H);
-      for (let w = 0; w < 3; w++) {
+    const canvas = $('orbCanvas');
+    const ctx = canvas.getContext('2d');
+    const still = matchMedia('(prefers-reduced-motion: reduce)');
+    let last = -Infinity, level = 0, drawnFor = null;
+    function frame(ms) {
+      requestAnimationFrame(frame);
+      if (!canvas.offsetWidth || ms - last < 40 || (still.matches && drawnFor === appState?.viewer.profile.id)) return;
+      drawnFor = appState?.viewer.profile.id;
+      last = ms;
+      const analyser = live.active ? live.analyser : voice.speaking ? null : voice.analyser;
+      if (analyser) analyser.getByteFrequencyData(freqData);
+      const input = analyser ? freqData.reduce((a,b) => a+b,0) / (freqData.length * 145) : 0;
+      level += (Math.min(1,input) - level) * .18;
+      const t = still.matches ? 0 : ms / 1750;
+      const pulse = visualMode === 'Speaking' ? .04 * Math.sin(t * 12) : .015 * Math.sin(t);
+      ctx.setTransform(.5,0,0,.5,100,100);
+      ctx.clearRect(-200,-200,400,400);
+      const glow = ctx.createRadialGradient(0,0,0,0,0,195);
+      glow.addColorStop(0,'#d5faff22');
+      glow.addColorStop(.66,'#6a98ff33');
+      glow.addColorStop(1,'#84bfff00');
+      ctx.fillStyle = glow;
+      ctx.fillRect(-200,-200,400,400);
+      const ink = ctx.createLinearGradient(-92,-150,126,150);
+      ink.addColorStop(0,'#77dbff');
+      ink.addColorStop(.4,appState?.viewer.profile.theme?.accent || '#227cfc');
+      ink.addColorStop(.75,appState?.viewer.profile.theme?.secondary || '#4844ec');
+      ink.addColorStop(1,'#b293ff');
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = 1.65;
+      ctx.globalAlpha = .52;
+      for (let i = 0; i < 92; i++) {
+        const a = i * Math.PI * 2 / 92;
+        const radius = 151 * (1 + pulse + level * .15 + .074 * Math.sin(3*a+t));
         ctx.beginPath();
-        for (let x = 0; x <= W; x += 4) {
-          const norm = x / W;
-          const envelope = Math.sin(norm * Math.PI);
-          let audioMod = 0;
-          if (analyser) {
-            const idx = Math.min(freqData.length - 1, Math.floor(norm * freqData.length));
-            audioMod = (freqData[idx] / 255) * 14 * ampScale;
-          }
-          const waveAmp = (2 + smoothLevel * 18 * ampScale + audioMod) * envelope * (1 - w * 0.22);
-          const y = midY + Math.sin(norm * (12 + w * 4) - t * (3.4 + w)) * waveAmp;
-          if (x === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = w === 0
-          ? `rgba(${r1},${g1},${b1},0.85)`
-          : w === 1
-            ? `rgba(${r2},${g2},${b2},0.65)`
-            : 'rgba(244,114,182,0.45)';
-        ctx.lineWidth = w === 0 ? 1.9 : 1.2;
+        ctx.ellipse(12*Math.cos(2*a+t), 16*Math.sin(2*a+t), radius,
+          93+36*Math.sin(2*a-t*.7), a+.25*Math.sin(t*.6), 0, Math.PI*2);
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     }
-
-    function frame() {
-      t += 0.028;
-      let targetLevel = 0.08;
-      if (analyser) {
-        analyser.getByteFrequencyData(freqData);
-        let sum = 0;
-        for (let i = 0; i < freqData.length; i++) sum += freqData[i];
-        targetLevel = Math.min(1, (sum / (freqData.length * 135)) + 0.1);
-      } else if (visualMode === 'Listening') {
-        targetLevel = 0.42 + 0.26 * Math.sin(t * 4.3) * Math.cos(t * 2.6);
-      } else if (visualMode === 'Speaking' || syntheticEnergy > 0) {
-        targetLevel = 0.38 + 0.26 * Math.abs(Math.sin(t * 3.9));
-      } else if (visualMode === 'Thinking') {
-        targetLevel = 0.28 + 0.14 * Math.sin(t * 7);
-      } else if (visualMode === 'Negotiating') {
-        targetLevel = 0.45 + 0.22 * Math.sin(t * 5.2);
-      } else if (visualMode === 'ReadBack') {
-        targetLevel = 0.16 + 0.06 * Math.sin(t * 2.2);
-      } else {
-        targetLevel = 0.08 + 0.03 * Math.sin(t * 1.5);
-      }
-      smoothLevel += (targetLevel - smoothLevel) * 0.18;
-
-      const theme = appState?.viewer?.profile?.theme || { accent: '#2dd4bf', secondary: '#a78bfa' };
-      const [r1, g1, b1] = hexToRgb(document.documentElement.style.getPropertyValue("--chosen-accent") || theme.accent);
-      const [r2, g2, b2] = hexToRgb(theme.secondary || '#a78bfa');
-
-      const W = orbCanvas.width, H = orbCanvas.height;
-      const cx = W / 2, cy = H / 2;
-      octx.clearRect(0, 0, W, H);
-
-      const halo = octx.createRadialGradient(cx, cy, 18, cx, cy, 128);
-      halo.addColorStop(0, `rgba(${r1},${g1},${b1},${0.18 + smoothLevel * 0.24})`);
-      halo.addColorStop(0.55, `rgba(${r2},${g2},${b2},${0.12 + smoothLevel * 0.16})`);
-      halo.addColorStop(1, 'rgba(0,0,0,0)');
-      octx.fillStyle = halo;
-      octx.beginPath();
-      octx.arc(cx, cy, 130, 0, Math.PI * 2);
-      octx.fill();
-
-      for (let k = 0; k < 2; k++) {
-        octx.save();
-        octx.translate(cx, cy);
-        octx.rotate((k === 0 ? 0.42 : -0.55) + t * (k === 0 ? 0.16 : -0.12));
-        octx.scale(1, 0.38);
-        octx.beginPath();
-        octx.arc(0, 0, 108 + smoothLevel * 15, 0, Math.PI * 2);
-        octx.strokeStyle = k === 0 ? `rgba(${r1},${g1},${b1},0.3)` : `rgba(${r2},${g2},${b2},0.26)`;
-        octx.lineWidth = 1.3;
-        octx.stroke();
-        octx.restore();
-      }
-
-      const baseRadius = visualMode === 'Thinking' ? 58 : 66;
-      const speedMult = visualMode === 'Thinking' ? 2.1 : visualMode === 'Listening' ? 1.6 : 1.05;
-
-      for (let layer = 0; layer < 5; layer++) {
-        const phase = t * speedMult * (0.8 + layer * 0.19) + layer * 1.25;
-        const amp = (4 + smoothLevel * 22) * (1 + (layer % 2) * 0.25);
-        const freqA = 3 + (layer % 3);
-        const freqB = 5 + ((layer + 1) % 3);
-
-        octx.beginPath();
-        const steps = 110;
-        for (let i = 0; i <= steps; i++) {
-          const ang = (i / steps) * Math.PI * 2;
-          let binBoost = 0;
-          if (analyser) {
-            const bin = Math.floor(((i % 30) / 30) * (freqData.length - 1));
-            binBoost = (freqData[bin] / 255) * 13;
-          }
-          const r = baseRadius
-            + Math.sin(ang * freqA + phase) * amp * 0.65
-            + Math.cos(ang * freqB - phase * 1.2) * amp * 0.45
-            + binBoost;
-          const x = cx + Math.cos(ang) * r;
-          const y = cy + Math.sin(ang) * r;
-          if (i === 0) octx.moveTo(x, y);
-          else octx.lineTo(x, y);
-        }
-        octx.closePath();
-        const mix = layer / 4;
-        const rr = Math.round(r1 * (1 - mix) + r2 * mix);
-        const gg = Math.round(g1 * (1 - mix) + g2 * mix);
-        const bb = Math.round(b1 * (1 - mix) + b2 * mix);
-        octx.strokeStyle = `rgba(${rr},${gg},${bb},${0.5 + smoothLevel * 0.4})`;
-        octx.lineWidth = layer === 0 || layer === 4 ? 2.4 : 1.5;
-        octx.shadowColor = `rgba(${rr},${gg},${bb},0.75)`;
-        octx.shadowBlur = 12 + smoothLevel * 15;
-        octx.stroke();
-      }
-      octx.shadowBlur = 0;
-
-      drawWave(wctx, waveCanvas.width, waveCanvas.height, r1, g1, b1, r2, g2, b2, 1.0);
-      drawWave(bctx, barCanvas.width, barCanvas.height, r1, g1, b1, r2, g2, b2, 0.85);
-      requestAnimationFrame(frame);
-    }
-
     requestAnimationFrame(frame);
   }
 
@@ -898,13 +723,15 @@
       $(id).disabled = value;
     }
     document.querySelectorAll('[data-action]').forEach(btn => { btn.disabled = value; });
+    $('startCall').disabled = value;
+    $('geminiCall').disabled = value;
+    voice.render();
   }
 
   function openEditor() {
     const draft = appState.viewer.pendingProposal;
     if (busy || !draft) return;
-    stopSpeaking();
-    cancelRecording();
+    exitVoice();
     editText.value = draft.requestText;
     editor.dataset.proposal = draft.id;
     $('editStatus').textContent = 'Review the updated draft before confirming.';
@@ -924,19 +751,22 @@
     submitConsultation(editText.value, editor.dataset.proposal);
   };
 
-  async function submitConsultation(text, revisionOf) {
+  async function submitConsultation(text, revisionOf, fromCall = false, liveCall = false) {
     const clean = String(text || '').trim();
-    if (!clean || busy || isRecording) return;
-    stopSpeaking();
-    manualFullOrb = false;
+    if (!clean || busy || voice.mode === 'dictation') return;
+    $('heroCard').classList.remove('expanded');
+    if (!revisionOf) clearOriginal();
+    voice.interrupt();
+    const token = voice.epoch;
+    const continuationOf = fromCall ? appState.viewer.pendingProposal?.id : undefined;
     setBusy(true);
     if (revisionOf) $('editStatus').textContent = 'Checking changes…';
-    else $('askInput').value = '';
+    else if (!fromCall) $('askInput').value = '';
     setOrbMode('Thinking');
     liveStatusNote = 'Checking resources and constraints…';
     renderChatFeed();
     try {
-      const res = await apiPost('/api/consult', { agentId: activeAgentId, text: clean, revisionOf });
+      const res = await apiPost('/api/consult', { agentId: activeAgentId, text: clean, revisionOf, continuationOf, live:liveCall });
       liveStatusNote = '';
       appState = res.state;
       activeAgentId = appState.viewer.profile.id;
@@ -945,11 +775,15 @@
         else $('editStatus').textContent = 'No revised draft yet. ' + res.consultation.reply;
       }
       renderAll();
-      if (res.consultation?.reply && !editor.open) speak(res.consultation.reply);
+      if (liveCall) return res.consultation?.reply;
+      if (res.consultation?.reply && !editor.open) {
+        voice.say(res.consultation.spokenReply || res.consultation.reply, token);
+      }
     } catch (err) {
       syncModeFromState();
       liveStatusNote = 'Error: ' + err.message;
       if (revisionOf) $('editStatus').textContent = liveStatusNote;
+      else if (fromCall) keepText(clean);
       else $('askInput').value = clean;
       renderChatFeed();
     } finally {
@@ -960,8 +794,10 @@
 
   async function handleConfirm(accept) {
     if (busy || !appState.viewer.pendingProposal) return;
-    stopSpeaking();
-    cancelRecording();
+    if (live.active) live.interrupt();
+    else if (voice.mode === 'call') voice.interrupt();
+    else exitVoice();
+    const token = voice.epoch;
     const proposalId = appState.viewer.pendingProposal.id;
     setBusy(true);
     setOrbMode(accept ? 'Negotiating' : 'Idle');
@@ -973,7 +809,8 @@
       appState = res.state;
       activeAgentId = appState.viewer.profile.id;
       renderAll();
-      if (res.spokenSummary) speak(res.spokenSummary);
+      if (live.active && res.spokenSummary) live.receipt(res.spokenSummary);
+      else if (res.spokenSummary) voice.say(res.spokenSummary, token);
     } catch (err) {
       syncModeFromState();
       liveStatusNote = 'Error: ' + err.message;
@@ -984,17 +821,18 @@
   // Keep unsent text with its owner when a different member takes over.
   const unsent = new Map();
   function leaveMember(reset = false) {
-    stopSpeaking();
-    cancelRecording();
+    clearOriginal();
+    outputError('');
+    $('heroCard').classList.remove('expanded');
     if (reset) unsent.clear();
     else unsent.set(activeAgentId, $('askInput').value);
     $('askInput').value = '';
     liveStatusNote = '';
-    manualFullOrb = false;
-    $('briefingDrawer').hidden = true;
+    $('briefingDrawer').close();
   }
 
   async function changeWorkspace(load, reset = false) {
+    exitVoice();
     if (busy) return;
     setBusy(true);
     try {
@@ -1006,14 +844,13 @@
       if (reset) {
         selectedClashIdx = 0;
         planMode = 'after';
-        calScope = 'personal';
+        calScope = 'public';
         calGroup = 'device';
-        logMode = 'plain';
-        for (const [key, val] of Object.entries({planmode:planMode, calscope:calScope, calgroup:calGroup, logmode:logMode})) {
+        for (const [key, val] of Object.entries({planmode:planMode, calscope:calScope, calgroup:calGroup})) {
           document.querySelectorAll('[data-' + key + ']').forEach(btn => btn.classList.toggle('active', btn.dataset[key] === val));
         }
-        setView('overview');
       }
+      setView('overview');
       renderAll();
     } catch (err) {
       liveStatusNote = 'Error: ' + err.message;
@@ -1027,75 +864,41 @@
   }
 
   function addNewMember() {
-    return changeWorkspace(async () => (await apiPost('/api/member/add', {})).state);
+    if (busy || !appState) return;
+    exitVoice();
+    $('memberName').value = '';
+    $('memberDialog').showModal();
   }
+  $('newMember').onclick = addNewMember;
+  $('cancelMember').onclick = () => $('memberDialog').close();
+  $('memberForm').onsubmit = e => {
+    e.preventDefault();
+    const name = $('memberName').value.trim();
+    $('memberDialog').close();
+    changeWorkspace(async () => (await apiPost('/api/member/add', {name})).state);
+  };
 
-  function renderWorkflowBar() {
-    const bar = $('workflowBar');
-    if (!bar || !appState) return;
-    const devCount = appState.devices.length;
-    const memCount = appState.directory.length;
-    const readyCount = appState.readyAgentsCount || 0;
+  function renderWarnings() {
     const neg = appState.negotiation;
-
-    let activeStep = appState.workflowStage || 1;
-    if (visualMode === 'Listening') activeStep = 1;
-    else if (visualMode === 'Thinking' || visualMode === 'ReadBack') activeStep = 2;
-    else if (visualMode === 'Negotiating') activeStep = 3;
-
     const placed = appState.publicCalendar.length;
     const problems = A.scheduleIssues(neg);
     const warning = $('scheduleWarning');
     warning.textContent = [placed < appState.totalTasksCount ? (appState.totalTasksCount - placed) + ' unscheduled' : '', problems].filter(Boolean).join(' / ');
     warning.hidden = !warning.textContent;
-    const steps = [
-      { n: 1, title: 'Voice / Chat Intake', meta: `${memCount} member${memCount > 1 ? 's' : ''}` },
-      { n: 2, title: 'Review Request', meta: `${devCount} equipment` },
-      { n: 3, title: 'Multi-Agent Negotiation', meta: readyCount >= 2 ? `${neg.initialClashesCount} → ${neg.remainingClashesCount} clashes` : `${readyCount} submitted` },
-      { n: 4, title: warning.hidden ? 'Timetable' : 'Needs review', meta: appState.totalTasksCount ? `${placed}/${appState.totalTasksCount} scheduled` : 'Pending' }
-    ];
-
-    bar.innerHTML = steps.map((s, idx) => {
-      const cls = s.n === activeStep ? 'active' : s.n < activeStep ? 'done' : '';
-      return `
-        <div class="wf-step ${cls}">
-          <span class="wf-num">${s.n < activeStep ? '✓' : s.n}</span>
-          <span>${esc(s.title)}</span>
-          <span class="wf-meta">${esc(s.meta)}</span>
-        </div>
-        ${idx < steps.length - 1 ? '<span class="wf-arrow">→</span>' : ''}
-      `;
-    }).join('');
   }
 
   function renderChatFeed() {
     if (!appState) return;
     const feed = $('chatFeed');
     const heroCard = $('heroCard');
-    const toggleBtn = $('toggleOrbSizeBtn');
     const viewer = appState.viewer;
     const prof = viewer.profile;
     const pending = viewer.pendingProposal;
 
     const hasConversation = prof.chat.some(m => m.role === 'user') || Boolean(liveStatusNote) || Boolean(pending);
-    const isCompact = hasConversation && !manualFullOrb;
-
-    heroCard.classList.toggle('compact', isCompact);
-    toggleBtn.hidden = !hasConversation;
-    toggleBtn.textContent = isCompact ? '⤢ Full Orb' : '⤡ Compact Chat';
-
-    if (!isCompact && !hasConversation) {
-      const greeting = prof.chat[prof.chat.length - 1]?.text || 'Tell LabPal what shared equipment, hours, busy times, and deadlines you have.';
-      feed.innerHTML = `
-        <div class="intake-Wrap">
-          <p class="hero-greeting">${esc(greeting)}</p>
-        </div>
-      `;
-      feed.scrollTop = 0;
-      return;
-    }
-
-    const items = prof.chat.map((m, idx) => {
+    heroCard.classList.toggle('compact', hasConversation);
+    feed.hidden = !hasConversation;
+    const items = prof.chat.filter(m => m.kind !== 'greeting').map(m => {
       if (m.role === 'user') {
         return `<div class="msg-user">${esc(m.text)}</div>`;
       }
@@ -1107,8 +910,8 @@
             <div>${esc(m.text)}</div>
             ${showConfirm ? `
               <div class="confirm-inline">
-                <button type="button" class="btn-accent" data-action="confirm-yes">✓ Confirm &amp; Coordinate</button>
-                <button type="button" class="btn-ghost" data-action="edit-request" aria-haspopup="dialog">✎ Edit</button>
+                <button type="button" class="btn-accent" data-action="confirm-yes">Confirm &amp; coordinate</button>
+                <button type="button" class="btn-ghost" data-action="edit-request" aria-haspopup="dialog">Edit</button>
                 <button type="button" class="btn-ghost" data-action="discard-request">Discard</button>
               </div>
             ` : ''}
@@ -1130,6 +933,66 @@
     feed.scrollTop = feed.scrollHeight;
   }
 
+  // Only directory cards and published bookings enter the shared network.
+  function agentLabel(d) {
+    const same = appState.directory.filter(m => m.name.toLowerCase() === d.name.toLowerCase());
+    return same.length > 1 ? `${d.name} (${same.findIndex(m => m.id === d.id)+1})` : d.name;
+  }
+
+  function renderNetwork(prof, neg) {
+    const team = appState.directory;
+    const current = team.find(d => d.id === prof.id);
+    const owner = agentLabel(current);
+    const title = appState.labName;
+    $('workspaceLabel').textContent = !title || title === 'New Shared Workspace' ? 'Team workspace' : title;
+    $('heroSub').textContent = `${owner}’s agent`;
+    $('agendaOwner').textContent = `${owner}’s schedule`;
+    $('agendaBtn').title = `View ${owner}’s schedule`;
+    $('agendaBtn').setAttribute('aria-label', $('agendaBtn').title);
+    $('personalCal').textContent = owner;
+    $('askInput').placeholder = `Message ${owner}’s agent…`;
+    $('askInput').setAttribute('aria-label', $('askInput').placeholder);
+    $('studentSwitcher').innerHTML = team.map(d => `
+      <button class="stu-chip ${d.id === prof.id ? 'active' : ''}" data-student="${esc(d.id)}"
+        aria-pressed="${d.id === prof.id}" title="Switch to ${esc(agentLabel(d))}’s agent">
+        <span class="ava" style="--member:${esc(d.theme.accent)}">${esc(d.theme.initials)}</span>
+        <span>${esc(agentLabel(d))}’s agent</span>
+      </button>`).join('');
+    const index = team.indexOf(current);
+    const size = narrow.matches ? 3 : 5;
+    const start = Math.max(0, Math.min(team.length-size, index-Math.floor(size/2)));
+    const shown = team.slice(start, start+size);
+    if (team.length === 1) shown.push(null);
+    $('networkHint').textContent = team.length === 1 ? 'Each member has an agent. Together, they coordinate one team calendar.'
+      : shown.length < team.length ? `Showing ${shown.length} of ${team.length} agents. Select any member in the sidebar.`
+      : 'Choose an agent to plan for a member. Confirmed bookings go to the team calendar.';
+    $('graph').style.setProperty('--count',shown.length);
+    $('nodes').innerHTML = shown.map(d => {
+      if (!d) return `<button class="add-node"><span class="node-plus">${icon('plus')}</span><strong>Add member</strong><small>Connect an agent</small></button>`;
+      const selected = d.id === prof.id;
+      const booked = appState.publicCalendar.filter(b => b.agent === d.id).length;
+      const lines = Array.from({length:30},(_,i) => `<ellipse cx="40" cy="40" rx="${29+4*Math.sin(i*.42)}" ry="${17+6*Math.cos(i*.41)}" transform="rotate(${i*12} 40 40)" />`).join('');
+      return `<button class="agent-choice" style="--member:${esc(d.theme.accent)}" data-student="${esc(d.id)}" aria-pressed="${selected}" title="Open ${esc(agentLabel(d))}’s agent">
+        <span class="agent-art"><svg viewBox="0 0 80 80" aria-hidden="true">${lines}</svg><b>${esc(d.theme.initials)}</b></span>
+        <strong>${esc(agentLabel(d))}’s agent</strong>
+        <small>${selected ? 'Selected' : booked ? `${booked} booking${booked === 1 ? '' : 's'}` : 'No bookings'}</small>
+      </button>`;
+    }).join('');
+    $('nodes').querySelector('.add-node')?.addEventListener('click',addNewMember);
+    $('edges').innerHTML = shown.map((d,i) => {
+      const x = 600*(i+.5)/shown.length;
+      const path = `M${x} 2 C${x} 45 300 22 300 68`;
+      return `<g stroke="${esc(d?.theme.accent || 'var(--sub)')}" opacity="${d ? 1 : .4}">
+        <path d="${path}" ${d ? '' : 'stroke-dasharray="4 5"'} />
+        <circle cx="${x}" cy="3" r="2.5" fill="var(--paper)"/></g>`;
+    }).join('');
+    const scene = neg.clashScenes.find(sc => sc.contenders.some(c => c.agent === prof.id));
+    const names = scene?.contenders.map(c => agentLabel(team.find(d => d.id === c.agent))).join(' ↔ ');
+    $('teamUpdate').innerHTML = scene ? `<button data-view="negotiation" data-scene="${neg.clashScenes.indexOf(scene)}">${icon('exchange')}<span>${esc(names)} · ${esc(scene.device)}</span><b>View exchange</b>${icon('arrow')}</button>`
+      : `<button data-view="calendar">${icon('calendar')} Team calendar ${icon('arrow')}</button>`;
+    $('teamUpdate').hidden = !scene;
+  }
+
   function renderAll() {
     if (!appState) return;
     const viewer = appState.viewer;
@@ -1141,121 +1004,45 @@
       document.documentElement.style.setProperty('--agent-accent', prof.theme.accent);
     }
 
-    const llmLabel = appState.llm?.connected
-      ? appState.llm.model.split('/').pop()
-      : appState.llm?.provider || 'Local Engine';
-    $('partnerSubtitle').textContent = `${prof.name}'s AI Partner · ${llmLabel}`;
+    renderNetwork(prof, neg);
 
-    const modeBtn = $('modePresetBtn');
-    if (modeBtn) {
-      const hasContent = hasWorkspaceContent();
-      modeBtn.textContent = hasContent ? '↺ Start Empty' : '⚡ Load Demo Preset';
-      modeBtn.title = hasContent
-        ? 'Reset to 1 blank member and 0 pre-set instruments'
-        : 'Load 3-researcher clash demo preset';
-    }
+    voice.render();
 
-    $('studentSwitcher').innerHTML =
-      appState.directory.map(d => {
-        const shortLabel = /^Member\s+\d+$/i.test(d.name) ? d.name : d.name.split(' ')[0];
-        return `
-          <button type="button" class="stu-chip ${d.id === prof.id ? 'active' : ''}" data-student="${esc(d.id)}" title="${esc(d.name)} (${esc(d.role)})">
-            <span class="ava" style="background:${esc(d.theme.accent)}">${esc(d.theme.initials)}</span>
-            <span>${esc(shortLabel)}</span>
-          </button>
-        `;
-      }).join('') +
-      `<button type="button" class="add-mem-chip" id="addMemberBtn" title="Add another team member with an isolated AI agent">+ Member</button>`;
-
-    const addBtn = $('addMemberBtn');
-    if (addBtn) addBtn.onclick = addNewMember;
-
-    $('heroSub').textContent = `${prof.name} (${prof.role})`;
-    const notice = $('keyNoticeBtn');
-    if (appState.llm?.warning) {
-      notice.hidden = false;
-      notice.textContent = '🔑 Claude 5.5 inactive (Provisioning key detected) — click here to paste a standard OpenRouter API key for full LLM conclusion.';
-    } else {
-      notice.hidden = true;
-    }
-
-    if (viewer.pendingProposal) {
-      setOrbMode('ReadBack');
-    } else if (visualMode === 'ReadBack' || visualMode === 'Thinking' || visualMode === 'Negotiating') {
-      setOrbMode('Idle');
-    }
-
-    renderWorkflowBar();
+    renderWarnings();
     renderChatFeed();
-    renderOverviewLeft(neg, prof);
     renderOverviewRight(neg, prof, viewer.explanations);
     renderNegotiationView(neg);
     renderCalendarView(neg, prof, viewer.explanations);
-    if (!$('briefingDrawer').hidden) renderBriefingDrawer();
-  }
-
-  function renderOverviewLeft(neg, prof) {
-    const totalTasks = appState.totalTasksCount ?? appState.publicCalendar.length;
-    const readyAgents = appState.readyAgentsCount ?? 0;
-    const memTotal = appState.directory.length;
-    $('overviewLogToggle').hidden = totalTasks === 0;
-
-    if (totalTasks === 0) {
-      $('negSessionLabel').textContent = 'Waiting for schedule requests';
-      $('overviewNegFooter').innerHTML = `<span>0 resources concluded</span><span>${prof.credits} credits</span>`;
-      $('overviewNegList').innerHTML = '<p class="empty-line">No active negotiations yet.</p>';
-      return;
-    }
-
-    $('negSessionLabel').textContent = `${appState.labName} · ${readyAgents}/${memTotal} active · ${neg.roundsUsed} rounds`;
-    const delta = neg.creditDelta[prof.id] || 0;
-    const deltaStr = delta > 0 ? `+${delta}` : String(delta);
-    $('overviewNegFooter').innerHTML = `
-      <span>Clashes: <strong>${neg.initialClashesCount} → ${neg.remainingClashesCount}</strong></span>
-      <span>Credits: <strong>${prof.credits}</strong> (${deltaStr})</span>
-    `;
-
-    if (logMode === 'raw') {
-      $('overviewNegList').innerHTML = [...neg.rawLog].reverse().slice(0, 12)
-        .map(env => `<pre class="raw-pre">${esc(JSON.stringify(env, null, 2))}</pre>`).join('');
-      return;
-    }
-
-    const items = [...neg.timeline].reverse();
-    $('overviewNegList').innerHTML = items.map((ev, idx) => {
-      const dotClass = idx === 0 ? 'active' : ev.type === 'CLASH' ? 'clash' : ev.type === 'OFFER' ? 'offer' : '';
-      return `
-        <div class="tl-item">
-          <span class="tl-dot ${dotClass}"></span>
-          <div class="tl-time">${esc(ev.time)} <span class="tag">${esc(ev.type)}</span></div>
-          <p class="tl-desc">${esc(ev.summary)}</p>
-        </div>
-      `;
-    }).join('');
+    if ($('briefingDrawer').open) renderBriefingDrawer();
   }
 
   function renderOverviewRight(neg, prof, explanations) {
-    const shortLabel = /^Member\s+\d+$/i.test(prof.name) ? prof.name : A.memberLabel(prof.name);
-    $('agendaHeading').textContent = `${shortLabel}'s Schedule`;
+    const shortLabel = agentLabel(prof);
+    $('agendaHeading').textContent = `${shortLabel}’s schedule`;
     $('overviewPlanToggle').hidden = prof.tasks.length === 0;
 
-    if (!prof.tasks.length) {
+    if (!prof.tasks.length && !prof.unavailable.length) {
       $('agendaSub').textContent = 'No bookings yet';
-      $('overviewAgendaList').innerHTML = '<p class="empty-line">No scheduled steps yet.</p>';
-      $('nextUpPill').innerHTML = '<span>No upcoming steps</span>';
+      $('overviewAgendaList').innerHTML = '<p class="empty-line">Confirm a request to see it here.</p>';
+
       return;
     }
 
     const firstDate = appState.formattedDates?.[0] || appState.labStart;
     $('agendaSub').textContent = planMode === 'after'
-      ? `From ${firstDate} · Coordinated Plan`
-      : `From ${firstDate} · Uncoordinated Solo Plan`;
+      ? `From ${firstDate}`
+      : `From ${firstDate} · Before coordination`;
 
     const slots = planMode === 'after' ? neg.finalSlots : neg.viewerSoloSlots;
-    const sorted = [...prof.tasks].sort((a, b) => (slots[a.id] ?? 999) - (slots[b.id] ?? 999));
+    const blocks = prof.unavailable.map(b => ({start:b.day * 20 + b.start, duration:b.end - b.start, label:b.reason}));
+    const sorted = [...prof.tasks.map(t => ({...t, start:slots[t.id]})), ...blocks]
+      .sort((a, b) => (a.start ?? 999) - (b.start ?? 999));
 
     $('overviewAgendaList').innerHTML = sorted.map((t, i) => {
-      const s = slots[t.id];
+      const s = t.start;
+      if (!t.id) return `<div class="tl-item"><span class="tl-dot"></span>
+        <div class="tl-time">${esc(A.formatSlot(s,t.duration))}</div>
+        <p class="tl-desc">Busy${t.label ? ' · ' + esc(t.label) : ''}</p></div>`;
       const soloS = neg.viewerSoloSlots[t.id];
       const moved = planMode === 'after' && s !== undefined && soloS !== undefined && s !== soloS;
       const reason = explanations[t.id] || '';
@@ -1275,16 +1062,19 @@
       `;
     }).join('');
 
-    const next = sorted.find(t => slots[t.id] !== undefined);
-    $('nextUpPill').innerHTML = next
-      ? `<span>Next: <strong>${esc(next.title)}</strong></span><span>${esc(A.formatSlot(slots[next.id], next.duration))}</span>`
-      : '<span>No scheduled bookings</span>';
   }
 
   function renderNegotiationView(neg) {
-    $('meetingStatsLine').textContent = appState.totalTasksCount
-      ? `${appState.devices.length} concluded resource${appState.devices.length !== 1 ? 's' : ''} · Clashes ${neg.initialClashesCount} → ${neg.remainingClashesCount} · ${neg.roundsUsed} rounds · ${neg.auditErrors.length} rule errors`
-      : '0 resources concluded yet — talk to LabPal in Overview or click Load Demo Preset';
+    const active = appState.readyAgentsCount >= 2 || neg.initialClashesCount > 0 || appState.outages?.length > 0;
+    $('negEmpty').hidden = active;
+    $('negResults').hidden = !active;
+    $('reportOutageBtn').hidden = !appState.devices.length;
+    $('meetingStatsLine').textContent = active
+      ? `${neg.initialClashesCount} conflict${neg.initialClashesCount === 1 ? '' : 's'} · ${neg.remainingClashesCount} unresolved · ${neg.roundsUsed} round${neg.roundsUsed === 1 ? '' : 's'}` : '';
+    if (!active) {
+      for (const id of ['meetingAvatars','clashTabs','clashSceneDetail','fullNegLog','exchange']) $(id).replaceChildren();
+      return;
+    }
 
     $('meetingAvatars').innerHTML = appState.directory.map(d => {
       const delta = neg.creditDelta[d.id] || 0;
@@ -1304,23 +1094,34 @@
     const scenes = neg.clashScenes || [];
     if (selectedClashIdx >= scenes.length) selectedClashIdx = 0;
 
+    const memberName = id => agentLabel(appState.directory.find(d => d.id === id));
+    const selected = scenes[selectedClashIdx];
+    const messages = selected ? neg.rawLog.filter(m => m.body.clash === selected.id && ['OFFER','ACCEPT'].includes(m.type)) : [];
+    $('exchange').innerHTML = messages.map(m => {
+      const from = appState.directory.find(d => d.id === m.from);
+      const offer = m.type === 'OFFER';
+      const slot = offer ? m.body.alternative : m.body;
+      const when = A.formatSlot(slot.start,slot.end-slot.start);
+      return `<article class="handoff">
+        <div><span class="ava" style="--member:${esc(from.theme.accent)}">${esc(from.theme.initials)}</span>
+          <strong>${esc(memberName(m.from))}’s agent</strong> ${icon('arrow')} ${esc(memberName(m.to))}’s agent</div>
+        <p>${offer ? 'Proposed moving' : 'Accepted'} the ${esc(selected.device)} booking ${offer ? 'to' : 'for'} <b>${esc(when)}</b>.</p>
+      </article>`;
+    }).join('') || '<p class="empty-line">No offers exchanged for this plan.</p>';
     if (!scenes.length) {
       $('clashTabs').innerHTML = '';
-      $('clashSceneDetail').innerHTML = `<p class="empty-line">${neg.remainingClashesCount ? 'Unresolved conflict. Review the requests or availability.' : appState.totalTasksCount ? 'Zero clashes between current member requests.' : 'No clashes yet — submit overlapping equipment requests across 2+ members to inspect clash resolution.'}</p>`;
+      $('clashSceneDetail').innerHTML = `<p class="empty-line">${neg.remainingClashesCount ? 'Unresolved conflict. Review the requests or availability.' : appState.totalTasksCount ? 'The current requests fit without any overlaps.' : 'No clashes yet — submit overlapping equipment requests across 2+ members to inspect clash resolution.'}</p>`;
     } else {
       $('clashTabs').innerHTML = scenes.map((sc, idx) => `
         <button type="button" class="clash-tab ${idx === selectedClashIdx ? 'active' : ''}" data-clashidx="${idx}">
-          ${esc(sc.device)} · ${esc(sc.contenders.map(c => c.task).join(' vs '))}
+          ${esc(sc.device)} · ${esc(sc.contenders.map(c => memberName(c.agent)).join(' ↔ '))}
         </button>
       `).join('');
 
       const sc = scenes[selectedClashIdx];
-      const dayBase = Math.floor(sc.overlapFrom / 20) * 20;
       const barStyle = (start, dur, color) => {
-        const sameDay = Math.floor(start / 20) === Math.floor(dayBase / 20);
-        const leftPct = sameDay ? ((start % 20) / 20) * 100 : 4;
-        const widthPct = Math.max(16, (dur / 20) * 100);
-        return `left:${Math.min(82, leftPct)}%;width:${Math.min(100 - leftPct, widthPct)}%;background:${color}`;
+        if (start == null) return 'display:none';
+        return `left:${(start % 20) * 5}%;width:${dur * 5}%;background:${color}`;
       };
 
       $('clashSceneDetail').innerHTML = `
@@ -1328,11 +1129,10 @@
           <h4>Before Negotiation · Overlap on ${esc(sc.device)} (${esc(sc.overlapWindow)})</h4>
           ${sc.contenders.map(c => `
             <div class="bar-row">
+              <span class="bar-time">${esc(A.formatSlot(c.beforeStart, c.duration))}</span>
               <span><strong>${esc(c.name)}</strong> [${esc(c.task)}]</span>
               <div class="bar-track">
-                <div class="bar-fill" style="${barStyle(c.beforeStart, c.duration, '#fb7185')}">
-                  ${esc(A.formatSlot(c.beforeStart, c.duration))}
-                </div>
+                <div class="bar-fill" style="${barStyle(c.beforeStart, c.duration, '#fb7185')}"></div>
               </div>
             </div>
           `).join('')}
@@ -1342,11 +1142,10 @@
           <h4>After Negotiation · Revised Slots</h4>
           ${sc.contenders.map(c => `
             <div class="bar-row">
+              <span class="bar-time">${esc(A.formatSlot(c.afterStart, c.duration))}</span>
               <span><strong>${esc(c.name)}</strong> [${esc(c.task)}]</span>
               <div class="bar-track">
-                <div class="bar-fill" style="${barStyle(c.afterStart, c.duration, '#34d399')}">
-                  ${esc(A.formatSlot(c.afterStart, c.duration))}
-                </div>
+                <div class="bar-fill" style="${barStyle(c.afterStart, c.duration, '#34d399')}"></div>
               </div>
             </div>
           `).join('')}
@@ -1367,14 +1166,11 @@
 
     if (!neg.timeline.length) {
       $('fullNegLog').innerHTML = '<p class="empty-line">Protocol transcript appears once bookings are submitted.</p>';
-    } else if (logMode === 'raw') {
-      $('fullNegLog').innerHTML = neg.rawLog
-        .map(env => `<pre class="raw-pre">${esc(JSON.stringify(env, null, 2))}</pre>`).join('');
     } else {
       $('fullNegLog').innerHTML = neg.timeline.map(ev => `
         <div class="tl-item">
           <span class="tl-dot ${ev.type === 'COMMIT' || ev.type === 'PLAN' ? 'active' : ev.type === 'CLASH' ? 'clash' : 'offer'}"></span>
-          <div class="tl-time">Round ${ev.round} · ${esc(ev.time)} <span class="tag">${esc(ev.type)}</span> <small style="color:light-dark(#56667c, #64748b)">${esc(ev.from)} → ${esc(ev.to)}</small></div>
+          <div class="tl-time">${ev.round ? 'Round ' + esc(ev.round) : 'Intake'} · ${esc(ev.type.toLowerCase())}</div>
           <p class="tl-desc">${esc(ev.summary)}</p>
         </div>
       `).join('');
@@ -1383,24 +1179,13 @@
 
   function renderCalendarView(neg, prof, explanations) {
     const isPersonal = calScope === 'personal';
-    const shortLabel = /^Member\s+\d+$/i.test(prof.name) ? prof.name : A.memberLabel(prof.name);
+    const shortLabel = agentLabel(prof);
     const dates = appState.formattedDates || appState.dayNames;
 
-    $('calTitle').textContent = isPersonal
-      ? `${shortLabel}'s Two-Week Timetable`
-      : `Public Shared Calendar · ${appState.labName}`;
-    $('calSubtitle').textContent = appState.devices.length
-      ? `${dates[0]} – ${dates[9]} · Concluded resources: ${appState.devices.join(', ')}`
-      : 'No pre-configured equipment — rows generate dynamically as the LLM concludes shared resources';
-
-    $('calControls').hidden = appState.devices.length === 0 && appState.totalTasksCount === 0;
-
-    if (!appState.devices.length) {
-      $('calendarTables').innerHTML = '<p class="empty-line">No shared instruments or equipment concluded yet. Talk to LabPal in Overview first.</p>';
-      $('pressureHeatmap').innerHTML = '<p class="empty-line">Resource utilization rows appear dynamically once equipment is concluded.</p>';
-      $('benchmarkTable').innerHTML = '<p class="empty-line">Benchmarks compute automatically once bookings exist.</p>';
-      return;
-    }
+    const empty = !appState.totalTasksCount && !appState.outages?.length && !prof.unavailable.length;
+    $('calTitle').textContent = isPersonal ? `${shortLabel}’s calendar` : 'Team calendar';
+    $('calSubtitle').textContent = empty ? '' : `${dates[0]} – ${dates[9]}`;
+    $('calControls').hidden = empty;
 
     const items = isPersonal
       ? prof.tasks.filter(t => neg.finalSlots[t.id] !== undefined).map(t => ({
@@ -1422,11 +1207,25 @@
           accent: b.accent
         }));
 
+    if (isPersonal) {
+      for (const b of prof.unavailable) items.push({
+        label: 'Busy', sub: `${E.at(b.start)}–${E.at(b.end)}`, device:null, person:prof.id,
+        start:b.day * 20 + b.start, accent:'var(--sub)'
+      });
+    }
+    const showOutages = !empty && calGroup === 'device' && appState.outages?.length;
+    const hasData = !!(items.length || showOutages);
+    $('calEmpty').hidden = hasData;
+    $('groupControls').hidden = empty;
+    $('utilization').hidden = !appState.publicCalendar.length;
     const rows = calGroup === 'device'
-      ? appState.devices
-      : (isPersonal ? [prof.id] : appState.directory.map(d => d.id));
+      ? appState.devices.filter(d => items.some(it => it.device === d) || appState.outages?.some(o => o.device === d))
+      : [...new Set(items.map(it => it.person))];
 
-    $('calendarTables').innerHTML = [0, 5].map(weekOffset => `
+    if (calGroup === 'device' && isPersonal && prof.unavailable.length) rows.push(null);
+    const weeks = [0, 5].filter(w => [...items, ...(showOutages ? appState.outages : [])]
+      .some(it => it.start >= w * 20 && it.start < (w + 5) * 20));
+    $('calendarTables').innerHTML = weeks.map(weekOffset => `
       <table class="week-table">
         <thead>
           <tr>
@@ -1437,7 +1236,7 @@
         <tbody>
           ${rows.map(rowKey => `
             <tr>
-              <th scope="row">${esc(calGroup === 'device' ? rowKey : appState.directory.find(d => d.id === rowKey)?.name)}</th>
+              <th scope="row">${esc(calGroup === 'device' ? rowKey ?? 'Personal time' : appState.directory.find(d => d.id === rowKey)?.name)}</th>
               ${[0, 1, 2, 3, 4].map(d => {
                 const dayIdx = weekOffset + d;
                 const cellBookings = items
@@ -1446,7 +1245,7 @@
                 const cellOutages = (appState.outages || [])
                   .filter(o => calGroup === 'device' && o.device === rowKey && Math.floor(o.start / 20) === dayIdx);
                 return `<td>
-                  ${cellOutages.map(o => `<div class="cal-chip" style="border-left-color:light-dark(#b71542, #fb7185);background:rgba(251,113,133,0.16)">⚠️ Outage<small>${E.at(o.start % 20)}–${E.at(o.end - dayIdx * 20)}</small></div>`).join('')}
+                  ${cellOutages.map(o => `<div class="cal-chip" style="border-left-color:light-dark(#b71542, #fb7185);background:rgba(251,113,133,0.16)">Downtime<small>${E.at(o.start % 20)}–${E.at(o.end - dayIdx * 20)}</small></div>`).join('')}
                   ${cellBookings.map(it => `<div class="cal-chip" style="border-left-color:${esc(it.accent)}"><strong>${esc(it.label)}</strong><small>${esc(it.sub)}</small></div>`).join('')}
                 </td>`;
               }).join('')}
@@ -1456,12 +1255,16 @@
       </table>
     `).join('');
 
+    if ($('utilization').hidden) {
+      $('pressureHeatmap').replaceChildren();
+      return;
+    }
     const pmap = neg.pressureMap || {};
     $('pressureHeatmap').innerHTML = `
       <table class="heat-table">
         <thead>
           <tr>
-            <th>Concluded Resource</th>
+            <th>Equipment</th>
             ${dates.slice(0, 5).map(d => `<th>${esc(d)}</th>`).join('')}
           </tr>
         </thead>
@@ -1479,70 +1282,46 @@
       </table>
     `;
 
-    const b = appState.baselines;
-    if (!b) {
-      $('benchmarkTable').innerHTML = '<p class="empty-line">Benchmarks compute automatically once bookings exist.</p>';
-    } else {
-      const list = [b.uncoordinated, b.fcfs, b.centralGreedy, b.auraNegotiation];
-      $('benchmarkTable').innerHTML = `
-        <table class="bench-table">
-          <thead>
-            <tr><th>Method</th><th>Clashes</th><th>Deadline Misses</th><th>Avg Disruption ↓</th><th>Privacy</th></tr>
-          </thead>
-          <tbody>
-            ${list.map(row => {
-              const highlight = row.label.startsWith('LabPal');
-              return `<tr style="${highlight ? 'background:rgba(52,211,153,0.12);font-weight:600' : ''}">
-                <td>${esc(row.label)}</td>
-                <td>${row.clashes}</td>
-                <td>${row.deadlineMisses}</td>
-                <td>${row.avgDisruptionCost}</td>
-                <td>${row.privacyPreserved ? '✓ Isolated' : '✕ Central'}</td>
-              </tr>`;
-            }).join('')}
-          </tbody>
-        </table>
-      `;
-    }
   }
 
   function renderBriefingDrawer() {
     refreshVoices();
     const prof = appState.viewer.profile;
     const warn = appState.llm?.warning;
-    $('drawerTitle').textContent = `${prof.name} · Memory & Settings`;
+    $('drawerTitle').textContent = `${agentLabel(prof)} · Memory & settings`;
     $('drawerBody').innerHTML = `
       <div class="mem-section">
-        <h3>🧭 Dynamic Public Equipment Catalog</h3>
-        <p class="sub-muted">Concluded automatically from member conversations (shared names only, zero private reasons):</p>
+        <h3>Shared equipment</h3>
+        <p class="sub-muted">Only equipment names are shared here.</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
           ${appState.devices.length
             ? appState.devices.map(d => `<span class="tag moved">${esc(d)}</span>`).join('')
-            : '<span class="sub-muted">Empty ([]) — awaiting LLM intake</span>'}
+            : '<span class="sub-muted">No equipment yet.</span>'}
         </div>
       </div>
 
       <div class="mem-section">
-        <h3>🎙️ Voice Gender &amp; Speaker Quality</h3>
+        <h3>Voice</h3>
         <div class="mini-toggle" style="margin-bottom:8px">
           <button type="button" class="tiny-btn ${voiceGender === 'male' ? 'active' : ''}" id="genderMaleBtn">Male Voice</button>
           <button type="button" class="tiny-btn ${voiceGender === 'female' ? 'active' : ''}" id="genderFemaleBtn">Female Voice</button>
         </div>
         <p class="sub-muted">
-          ${appState.llm?.connected
-            ? 'OpenRouter Neural Male TTS (onyx / echo / ash) is active.'
-            : 'For realistic free male neural voices (Andrew / Brian / Guy Natural), open this link in Microsoft Edge, or activate a standard OpenRouter key below.'}
+          ${voiceCloudActive()
+            ? 'Automatic replies use cloud audio when available. Preview and replay use the browser voice below.'
+            : 'Replies use your browser. LabPal prefers an installed English voice when available.'}
         </p>
         <select id="voiceSelect" class="drawer-select">
-          ${availableVoices.map(v => `<option value="${esc(v.voiceURI)}" ${v.voiceURI === selectedVoiceURI ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('') || '<option value="">System default male voice</option>'}
+          ${availableVoices.map(v => `<option value="${esc(v.voiceURI)}" ${v.voiceURI === selectedVoiceURI ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('') || '<option value="">System default voice</option>'}
         </select>
         <div style="margin-top:8px">
-          <button type="button" class="btn-ghost" id="testVoiceBtn">🔊 Test Selected Voice</button>
+          <button type="button" class="btn-ghost" id="testVoiceBtn">Test voice</button>
+          <div class="sub-muted" role="status" id="testVoiceNotice" hidden></div>
         </div>
       </div>
 
       <div class="mem-section">
-        <h3>🔑 OpenRouter Inference Key</h3>
+        <h3>OpenRouter</h3>
         ${warn ? `<p style="color:light-dark(#a11237, #fda4af);font-size:12px;margin:0 0 6px">${esc(warn)}</p>` : `<p class="sub-muted">Status: ${esc(appState.llm?.provider)} (${esc(appState.llm?.model)})</p>`}
         <input id="apiKeyInput" type="password" class="drawer-input" placeholder="Paste standard sk-or-v1-... key from openrouter.ai/settings/keys">
         <div style="margin-top:8px">
@@ -1551,17 +1330,17 @@
       </div>
 
       <div class="mem-section">
-        <h3>Private Context Notes (Never Shared)</h3>
+        <h3>Personal notes</h3>
         ${prof.privateNotes.map((n, idx) => `
           <div class="mem-item">
-            <span>🔒 ${esc(n)}</span>
+            <span>${esc(n)}</span>
             <button type="button" class="del-mini" data-delkind="note" data-delidx="${idx}">Remove</button>
           </div>
         `).join('') || '<p class="sub-muted">No private notes stored.</p>'}
       </div>
 
       <div class="mem-section">
-        <h3>Protected Unavailable Windows</h3>
+        <h3>Blocked time</h3>
         ${prof.unavailable.map((u, idx) => `
           <div class="mem-item">
             <span>${esc(A.DAY_NAMES[u.day])} ${E.at(u.start)}–${E.at(u.end)} · <em>${esc(u.reason)}</em></span>
@@ -1570,14 +1349,6 @@
         `).join('') || '<p class="sub-muted">All workspace hours open.</p>'}
       </div>
 
-      <details class="mem-section">
-        <summary style="cursor:pointer;font-weight:600;color: light-dark(#075985, #7dd3fc)">Import Custom Workspace Scenario (JSON)</summary>
-        <p class="sub-muted">Paste any custom multi-member dataset (any lab domain or equipment list).</p>
-        <textarea id="profilesJsonInput" class="json-area"></textarea>
-        <div style="margin-top:8px;display:flex;gap:8px">
-          <button type="button" class="btn-accent" id="applyProfilesBtn">Load Scenario &amp; Coordinate</button>
-        </div>
-      </details>
     `;
 
     const maleBtn = $('genderMaleBtn');
@@ -1587,7 +1358,7 @@
     const vSel = $('voiceSelect');
     if (vSel) vSel.onchange = () => { selectedVoiceURI = vSel.value; };
     const testBtn = $('testVoiceBtn');
-    if (testBtn) testBtn.onclick = () => speak(`Hi ${A.memberLabel(prof.name)}, I am LabPal, your personal scheduling partner.`);
+    if (testBtn) testBtn.onclick = () => voice.say(`Hi ${A.memberLabel(prof.name)}, I am LabPal, your personal scheduling partner.`, voice.epoch, true);
 
     const saveKeyBtn = $('saveKeyBtn');
     if (saveKeyBtn) {
@@ -1605,67 +1376,107 @@
       };
     }
 
-    const area = $('profilesJsonInput');
-    if (area) area.value = JSON.stringify(appState.directory.length > 1 || appState.totalTasksCount > 0 ? A.demoProfiles() : A.emptyProfiles(), null, 2);
-    const applyBtn = $('applyProfilesBtn');
-    if (applyBtn) {
-      applyBtn.onclick = async () => {
-        try {
-          const parsed = JSON.parse(area.value);
-          await replaceWorkspace('/api/profiles', { profiles: parsed });
-        } catch (err) {
-          alert('Profile JSON error: ' + err.message);
-        }
-      };
-    }
   }
 
   /* ---------- View Switching & Dynamic Outage Modal ---------- */
+  const narrow = matchMedia('(max-width: 760px)');
+  function showSidebar(open) {
+    document.body.classList.toggle('collapsed', !open);
+    $('sidebar').inert = !open;
+    document.querySelector('main').inert = narrow.matches && open;
+  }
+  function dismissMobile() { if (narrow.matches) showSidebar(false); }
+  showSidebar(!narrow.matches);
+  narrow.onchange = () => {
+    showSidebar(!narrow.matches);
+    if (appState) renderNetwork(appState.viewer.profile, appState.negotiation);
+  };
+  $('hideNetwork').onclick = () => {
+    $('heroCard').classList.remove('expanded');
+    renderChatFeed();
+  };
+  $('expand').onclick = () => showSidebar(true);
+  $('collapse').onclick = $('scrim').onclick = () => showSidebar(false);
+  $('sidebar').addEventListener('click', e => {
+    if (e.target.closest('button')) dismissMobile();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') dismissMobile(); });
+  $('addMemberBtn').onclick = addNewMember;
+  $('askInput').onkeydown = e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.target.readOnly) {
+      e.preventDefault();
+      $('askForm').requestSubmit();
+    }
+  };
+  for (const starter of document.querySelectorAll('[data-intent]')) {
+    starter.onclick = () => {
+      const input = $('askInput');
+      if (input.readOnly || busy) return;
+      if (!input.value.trim()) input.value = starter.dataset.intent === 'book' ? 'I need to book ' : 'I am unavailable ';
+      input.focus();
+      input.setSelectionRange(input.value.length,input.value.length);
+    };
+  }
+
   function setView(view) {
+    if (view !== 'overview') exitVoice();
+    if (view === 'calendar' && appState) {
+      calScope = 'public';
+      document.querySelectorAll('[data-calscope]').forEach(b => b.classList.toggle('active',b.dataset.calscope === calScope));
+      renderCalendarView(appState.negotiation, appState.viewer.profile, appState.viewer.explanations);
+    }
     for (const v of ['overview', 'negotiation', 'calendar']) {
       $('view-' + v).hidden = v !== view;
     }
-    document.querySelectorAll('[data-view]').forEach(btn => {
+    if (view === 'overview') renderChatFeed();
+    document.querySelectorAll('nav [data-view]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.view === view);
+      if (btn.dataset.view === view) btn.setAttribute('aria-current','page');
+      else btn.removeAttribute('aria-current');
     });
   }
 
   function openOutageModal() {
     if (!appState?.devices?.length) {
-      alert('No shared equipment has been concluded yet. Have a member describe their tasks to LabPal first (or click Load Demo Preset).');
+      alert('Add equipment in the assistant first.');
       return;
     }
     $('outDevice').innerHTML = appState.devices.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
     const dates = appState.formattedDates || A.DAY_NAMES;
     $('outDay').innerHTML = dates.map((d, i) => `<option value="${i}">${esc(d)}</option>`).join('');
-    $('outDay').value = '1';
+    $('outDay').value = '0';
     const slotsHtml = Array.from({ length: 21 }, (_, i) => `<option value="${i}">${E.at(i)}</option>`).join('');
     $('outFrom').innerHTML = slotsHtml;
     $('outTo').innerHTML = slotsHtml;
     $('outFrom').value = '0';
-    $('outTo').value = '10';
+    $('outTo').value = '2';
     $('outageDialog').showModal();
   }
 
   document.addEventListener('click', async ev => {
     const viewBtn = ev.target.closest('[data-view]');
-    if (viewBtn) { setView(viewBtn.dataset.view); return; }
+    if (viewBtn) {
+      if (viewBtn.dataset.scene !== undefined) {
+        selectedClashIdx = Number(viewBtn.dataset.scene);
+        renderNegotiationView(appState.negotiation);
+      }
+      if (viewBtn.dataset.view === 'overview') $('heroCard').classList.add('expanded');
+      setView(viewBtn.dataset.view);
+      return;
+    }
 
     const stuBtn = ev.target.closest('[data-student]');
-    if (stuBtn) { await switchStudent(stuBtn.dataset.student); return; }
+    if (stuBtn && !busy) {
+      $('heroCard').classList.remove('expanded');
+      if (stuBtn.dataset.student === activeAgentId) setView('overview');
+      else await switchStudent(stuBtn.dataset.student);
+      return;
+    }
 
     const confirmAct = ev.target.closest('[data-action]');
     if (confirmAct) {
       if (confirmAct.dataset.action === 'edit-request') openEditor();
       else await handleConfirm(confirmAct.dataset.action === 'confirm-yes');
-      return;
-    }
-
-    const logBtn = ev.target.closest('[data-logmode]');
-    if (logBtn) {
-      logMode = logBtn.dataset.logmode;
-      document.querySelectorAll('[data-logmode]').forEach(b => b.classList.toggle('active', b.dataset.logmode === logMode));
-      renderAll();
       return;
     }
 
@@ -1713,62 +1524,110 @@
     }
   });
 
-  $('toggleOrbSizeBtn').onclick = () => {
-    manualFullOrb = !manualFullOrb;
-    renderChatFeed();
+  bindVoiceCleanup();
+  $('geminiCall').onclick = () => {
+    if (busy || !voiceAvailable()) return;
+    exitVoice();
+    $('liveKey').value = '';
+    $('liveKeyLabel').hidden = hasLiveServer;
+    $('liveKey').required = !hasLiveServer;
+    $('liveAccess').innerHTML = hasLiveServer ? 'Uses the Gemini key configured on this local server.'
+      : 'Your key goes directly to Google to request a single-use token. LabPal does not save it. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a Gemini key</a>';
+    $('liveDialog').showModal();
   };
-  $('keyNoticeBtn').onclick = () => {
-    $('briefingDrawer').hidden = false;
-    renderBriefingDrawer();
+  $('cancelLive').onclick = () => $('liveDialog').close();
+  $('liveDialog').onclose = () => { $('liveKey').value = ''; };
+  $('liveForm').onsubmit = event => {
+    event.preventDefault();
+    const key = $('liveKey').value.trim();
+    if (busy || (!key && !hasLiveServer)) return;
+    $('liveKey').value = '';
+    $('liveDialog').close();
+    outputError('');
+    if (voiceAvailable()) live.start(key);
   };
-
-  $('micBtn').onclick = toggleVoiceInput;
-  $('orbStage').onclick = toggleVoiceInput;
+  $('micBtn').onclick = () => voice.mode === 'dictation' ? voice.stopDictation() : voice.start('dictation');
+  $('orbStage').onclick = () => live.active || voice.mode === 'call' ? exitVoice() : voice.start('call');
+  $('startCall').onclick = () => voice.start('call');
+  $('voiceSend').onclick = () => voice.sendTurn();
+  $('voiceInterrupt').onclick = () => live.active ? live.interrupt() : voice.interrupt();
+  $('voiceStop').onclick = () => {
+    if (voice.mode === 'dictation') {
+      voice.stopDictation();
+      $('askInput').focus();
+    } else exitVoice();
+  };
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && (live.active || voice.mode || voice.speaking)) exitVoice();
+  });
 
   $('briefingBtn').onclick = () => {
-    $('briefingDrawer').hidden = !$('briefingDrawer').hidden;
-    if (!$('briefingDrawer').hidden) renderBriefingDrawer();
+    renderBriefingDrawer();
+    $('briefingDrawer').showModal();
   };
-  $('closeDrawerBtn').onclick = () => { $('briefingDrawer').hidden = true; };
+  $('closeDrawerBtn').onclick = () => $('briefingDrawer').close();
+  $('briefingDrawer').onclose = exitVoice;
+  $('agendaBtn').onclick = () => {
+    exitVoice();
+    $('agenda').showModal();
+  };
+  $('closeAgenda').onclick = () => $('agenda').close();
 
-  $('ttsToggle').onclick = () => {
-    ttsEnabled = !ttsEnabled;
+  function setSpokenReplies(enabled) {
+    ttsEnabled = enabled;
+    $('ttsToggle').setAttribute('aria-pressed', String(enabled));
+    $('ttsToggle').title = enabled ? 'Spoken replies on' : 'Spoken replies off';
     $('ttsToggle').classList.toggle('muted', !ttsEnabled);
-    $('ttsToggle').textContent = ttsEnabled ? '🔊' : '🔇';
-    if (!ttsEnabled) stopSpeaking();
+    $('ttsToggle').innerHTML = icon(ttsEnabled ? 'sound' : 'mute');
+    if (!ttsEnabled) { voice.interrupt(); live.interrupt(); }
+    outputError('');
+    voice.render();
+  }
+  $('ttsToggle').onclick = () => setSpokenReplies(!ttsEnabled);
+  $('voiceReplay').onclick = $('callReplay').onclick = () => {
+    if (busy || !lastReply()) return;
+    setSpokenReplies(true);
+    voice.say(lastReply(), voice.epoch, false, true);
   };
 
   $('askForm').onsubmit = ev => {
     ev.preventDefault();
     submitConsultation($('askInput').value);
   };
+  $('askInput').addEventListener('input', clearOriginal);
+  $('restoreDictation').onclick = () => {
+    $('askInput').value = originalDictation;
+    clearOriginal();
+    $('askInput').focus();
+  };
+  $('correctName').onclick = () => {
+    exitVoice();
+    clearOriginal();
+    const input = $('askInput');
+    const name = appState.viewer.profile.name;
+    const intro = 'My name is ';
+    const value = /^Member \d+$/i.test(name) ? '' : name;
+    const rest = input.value.trim();
+    input.value = intro + value + (rest ? ', ' + rest : '');
+    input.focus();
+    input.setSelectionRange(intro.length, intro.length + value.length);
+  };
 
-  function hasWorkspaceContent() {
-    return appState.totalTasksCount > 0 || appState.directory.length > 1 || appState.devices.length > 0 ||
-      !!appState.viewer.pendingProposal || appState.viewer.profile.chat.some(m => m.role === 'user');
+  function resetWorkspace() {
+    if (busy || !confirm('Reset this workspace for all members? This clears requests, messages and schedules.')) return;
+    return changeWorkspace(async () => (await apiPost('/api/reset', {agentId:activeAgentId})).state, true);
   }
 
-  function replaceWorkspace(endpoint, body = {}) {
-    if (busy || ((hasWorkspaceContent() || $('askInput').value.trim()) &&
-        !confirm('Replace this workspace? Current requests and drafts will be lost.'))) return;
-    return changeWorkspace(async () => (await apiPost(endpoint, { ...body, agentId: activeAgentId })).state, true);
-  }
+  $('resetWorkspaceBtn').onclick = resetWorkspace;
 
-  $('modePresetBtn').onclick = () => replaceWorkspace(
-    hasWorkspaceContent() ? '/api/reset' : '/api/preset'
-  );
-  $('loadPresetNegBtn').onclick = () => replaceWorkspace('/api/preset');
-  $('resetDemoBtn').onclick = () => replaceWorkspace('/api/reset');
-
-  $('simOutageBtn').onclick = openOutageModal;
+  $('reportOutageBtn').onclick = openOutageModal;
   $('cancelOutageBtn').onclick = () => $('outageDialog').close();
   $('outageForm').onsubmit = async ev => {
     ev.preventDefault();
     if (busy) return;
     const fromSlot = Number($('outFrom').value), toSlot = Number($('outTo').value);
     if (toSlot <= fromSlot) return alert('End time must be after the start time.');
-    cancelRecording();
-    stopSpeaking();
+    exitVoice();
     setBusy(true);
     setOrbMode('Negotiating');
     try {
@@ -1779,7 +1638,7 @@
       $('outageDialog').close();
       appState = res.state;
       renderAll();
-      if (res.spokenSummary) speak(res.spokenSummary);
+
     } catch (err) {
       syncModeFromState();
       alert(err.message);

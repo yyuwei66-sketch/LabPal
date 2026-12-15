@@ -8,219 +8,189 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Top Navigation Bar -->
-  <header class="topbar glass">
-    <div class="topbar-left">
-      <div class="brand-badge">
-        <div>
-          <div class="brand-title">LabPal</div>
-          <div class="brand-sub" id="partnerSubtitle">Personal AI Partner</div>
-        </div>
-      </div>
-    </div>
-
-    <nav class="seg-tabs" aria-label="Primary views">
-      <button type="button" class="seg-btn active" data-view="overview">Overview</button>
-      <button type="button" class="seg-btn" data-view="negotiation">Negotiation</button>
-      <button type="button" class="seg-btn" data-view="calendar">Calendar</button>
+  <aside id="sidebar" aria-label="Workspace">
+    <header class="brand">
+      <svg viewBox="0 0 36 36" width="31" height="31" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true">
+        <ellipse cx="18" cy="18" rx="7.6" ry="16" transform="rotate(35 18 18)"/>
+        <ellipse cx="18" cy="18" rx="7.6" ry="16" transform="rotate(-35 18 18)"/>
+        <circle cx="18" cy="18" r="2.6" fill="currentColor" stroke="none"/>
+      </svg>
+      LabPal
+      <button id="collapse" data-icon="panel" aria-label="Collapse sidebar" title="Collapse sidebar"></button>
+    </header>
+    <div class="side-label">Team space</div>
+    <nav aria-label="Main">
+      <button data-view="overview" data-icon="branches" class="active" aria-current="page">Agent network</button>
+      <button data-view="calendar" data-icon="calendar">Team calendar</button>
+      <button data-view="negotiation" data-icon="exchange">Negotiation</button>
     </nav>
-
-    <div class="topbar-right">
-      <div class="student-switcher" id="studentSwitcher" role="group" aria-label="Switch or add member"></div>
-      <button type="button" class="top-action-btn preset-pill" id="modePresetBtn" title="Load 3-researcher clash demo or clear to start blank">⚡ Load Demo Preset</button>
-      <button type="button" class="top-action-btn" id="briefingBtn" title="Private agent memory, voice & API settings">📄 Memory</button>
-      <button type="button" class="top-action-btn" id="appearanceBtn" aria-haspopup="dialog">Appearance</button>
-      <button type="button" class="voice-out-btn" id="ttsToggle" title="Toggle spoken voice replies" aria-label="Toggle spoken voice replies">🔊</button>
-    </div>
-  </header>
-
-  <!-- 4-Step Live Workflow Bar -->
-  <section class="workflow-bar glass" id="workflowBar" aria-label="Multi-agent scheduling workflow"></section>
-  <div id="scheduleWarning" role="status" hidden></div>
-
-  <main class="workspace">
-    <!-- VIEW 1: OVERVIEW -->
-    <section id="view-overview" class="three-col">
-      <!-- Left Column: Live Negotiation -->
-      <article class="card glass col-side">
-        <div class="card-head">
-          <div>
-            <h2>Live Negotiation</h2>
-            <p class="sub-status"><i class="live-dot"></i> <span id="negSessionLabel">Waiting for intake</span></p>
+    <div class="members">Personal agents<button id="addMemberBtn" data-icon="plus" title="Add a member and their agent" aria-label="Add member"></button></div>
+    <div id="studentSwitcher"></div>
+    <footer>
+      <button id="appearanceBtn" data-icon="sun">Appearance</button>
+      <button id="briefingBtn" data-icon="settings">Memory &amp; settings</button>
+    </footer>
+  </aside>
+  <button id="scrim" aria-label="Close sidebar"></button>
+  <main>
+    <header class="toolbar">
+      <button id="expand" data-icon="panel" aria-label="Open sidebar" title="Open sidebar"></button>
+      <span id="teamName" data-icon="team"><span id="workspaceLabel">Team workspace</span></span>
+      <span id="scheduleWarning" role="status" hidden></span>
+      <button id="newMember" data-icon="plus">Add member</button>
+    </header>
+    <section id="view-overview">
+      <article id="heroCard">
+        <header class="welcome">
+          <button id="hideNetwork" data-icon="close" aria-label="Return to conversation"></button>
+          <h1>Agent network</h1>
+          <p id="networkHint">Each member has an agent. Together, they coordinate one team calendar.</p>
+          <div id="graph">
+            <div class="nodes" id="nodes" aria-label="Choose a personal agent"></div>
+            <svg id="edges" viewBox="0 0 600 68" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <button class="hub" data-view="calendar" data-icon="calendar">Team calendar <span data-icon="arrow"></span></button>
           </div>
-          <div class="mini-toggle" id="overviewLogToggle" role="group" aria-label="Log format" hidden>
-            <button type="button" class="tiny-btn active" data-logmode="plain">Plain</button>
-            <button type="button" class="tiny-btn" data-logmode="raw">JSON</button>
+        </header>
+        <div class="chat-identity">
+          <button id="orbStage" title="Start voice call" aria-label="Start voice call">
+            <canvas id="orbCanvas" width="200" height="200"></canvas>
+          </button>
+          <button id="correctName" title="Edit member name"><span id="heroSub"></span><span data-icon="edit"></span></button>
+          <span id="orbStateChip" hidden></span>
+          <button id="ttsToggle" title="Spoken replies on" aria-label="Spoken replies" aria-pressed="true" data-icon="sound"></button>
+          <button id="agendaBtn" data-icon="agenda" aria-haspopup="dialog"><span id="agendaOwner"></span></button>
+        </div>
+        <div id="teamUpdate" hidden></div>
+        <div id="chatFeed" aria-live="polite"></div>
+        <div id="voiceNotice" role="status" hidden></div>
+        <div class="voice-panel" id="voicePanel" hidden>
+          <div id="voiceCue" role="status"></div>
+          <div id="callTranscript" hidden></div>
+          <div class="voice-actions">
+            <button type="button" class="tiny-pill-btn" id="voiceSend" hidden>Send now</button>
+            <button type="button" class="tiny-pill-btn" id="voiceInterrupt" hidden>Stop speaking</button>
+            <button type="button" class="tiny-pill-btn" id="callReplay" hidden>Replay reply</button>
+            <button type="button" class="tiny-pill-btn" id="voiceStop" hidden>End call</button>
           </div>
         </div>
-
-        <div class="timeline-scroll" id="overviewNegList"></div>
-        <div class="bottom-pill" id="overviewNegFooter"></div>
-      </article>
-
-      <!-- Middle Hero Column: Morphing Orb + Frameless Conversation + Vibrating Typing Blanket -->
-      <article class="card glass-hero col-center" id="heroCard">
-        <div class="hero-top-row">
-          <span class="state-chip" id="orbStateChip" hidden></span>
-          <div class="hero-top-actions">
-            <button type="button" class="tiny-pill-btn ghost-pill" id="toggleOrbSizeBtn" hidden title="Switch between full orb and compact chat">⤢ Full Orb</button>
-          </div>
-        </div>
-
-        <button type="button" class="key-notice" id="keyNoticeBtn" hidden></button>
-
-        <div class="orb-header" id="orbHeader">
-          <div class="orb-stage" id="orbStage" title="Click orb to talk by voice">
-            <canvas id="orbCanvas" width="280" height="280" aria-label="Audio-reactive LabPal partner orb"></canvas>
-          </div>
-          <div class="hero-identity">
-            <h1 id="heroTitle">LabPal</h1>
-            <p id="heroSub">Personal AI Partner</p>
-          </div>
-        </div>
-
-        <div class="wave-stage" id="heroWaveStage">
-          <canvas id="waveCanvas" width="400" height="46" aria-label="Live voice waveform"></canvas>
-        </div>
-
-        <div class="chat-feed" id="chatFeed" aria-live="polite"></div>
-
-        <form class="center-ask" id="askForm" autocomplete="off">
-          <canvas id="barWaveCanvas" class="bar-wave" width="460" height="36" aria-hidden="true"></canvas>
-          <div class="ask-inner">
-            <input
-              id="askInput"
-              type="text"
-              placeholder="Message LabPal…"
-              aria-label="Message your LabPal personal agent"
-            >
-            <button type="button" class="mic-inline" id="micBtn" title="Push to talk" aria-label="Voice input">🎙️</button>
-            <button type="submit" class="send-inline" id="sendBtn" title="Send message">↑</button>
+        <form id="askForm" autocomplete="off">
+          <textarea id="askInput" rows="2" placeholder="Describe what you’d like to schedule…" aria-label="Message LabPal"></textarea>
+          <div class="composer-tools">
+            <div id="voiceEntry">
+              <button type="button" id="geminiCall" data-icon="wave" aria-haspopup="dialog">Gemini Live</button>
+              <button type="button" id="startCall" data-icon="phone" title="Browser call" aria-label="Browser call">Call</button>
+            </div>
+            <button type="button" id="micBtn" title="Dictate text" aria-label="Dictate text" aria-pressed="false" data-icon="mic"></button>
+            <button type="submit" id="sendBtn" title="Send message" aria-label="Send message" data-icon="up"></button>
           </div>
         </form>
-      </article>
-
-      <!-- Right Column: Personal Schedule / Agenda -->
-      <article class="card glass col-side">
-        <div class="card-head">
-          <div>
-            <h2 id="agendaHeading">My Schedule</h2>
-            <p class="sub-muted" id="agendaSub">No bookings yet</p>
-          </div>
-          <div class="mini-toggle" id="overviewPlanToggle" role="group" aria-label="Before or after negotiation" hidden>
-            <button type="button" class="tiny-btn active" data-planmode="after">Coordinated</button>
-            <button type="button" class="tiny-btn" data-planmode="before">Solo</button>
-          </div>
+        <div class="followups">
+          <button id="restoreDictation" hidden>Restore original</button>
+          <button id="voiceReplay" hidden>Replay reply</button>
         </div>
-
-        <div class="timeline-scroll" id="overviewAgendaList"></div>
-        <div class="bottom-pill" id="nextUpPill"></div>
+        <div class="starters">
+          <button data-intent="book" data-icon="box">Book equipment</button>
+          <button data-intent="busy" data-icon="clock">Block time</button>
+          <button data-view="negotiation" data-icon="exchange">View negotiation</button>
+        </div>
       </article>
     </section>
-
-    <!-- VIEW 2: NEGOTIATION & CLASH EXPLORER -->
-    <section id="view-negotiation" class="wide-view" hidden>
-      <div class="meeting-banner glass">
-        <div class="meeting-left">
-          <small class="eyebrow">AGENT-TO-AGENT INTERACTION LAYER</small>
-          <h2>Multi-Agent Roundtable &amp; Clash Explorer</h2>
-          <p id="meetingStatsLine"></p>
-        </div>
-        <div class="meeting-avatars" id="meetingAvatars"></div>
-        <div class="meeting-controls">
-          <button type="button" class="hero-btn primary-glow" id="loadPresetNegBtn">⚡ Load Demo Preset</button>
-          <button type="button" class="hero-btn" id="simOutageBtn">⚠️ Simulate Breakdown</button>
-          <button type="button" class="hero-btn" id="resetDemoBtn">↺ Start Empty</button>
-        </div>
-      </div>
-
-      <div class="neg-grid">
-        <article class="card glass">
-          <div class="card-head">
-            <div>
-              <h2>Clash Scenes</h2>
-              <p class="sub-muted">Before vs. after timeline &amp; why an agent yielded</p>
-            </div>
-          </div>
-          <div class="clash-tabs" id="clashTabs"></div>
-          <div id="clashSceneDetail" class="clash-detail"></div>
-        </article>
-
-        <article class="card glass">
-          <div class="card-head">
-            <div>
-              <h2>Agent-to-Agent Protocol Transcript</h2>
-              <p class="sub-muted">Sanitized machine envelopes vs. plain-English summary</p>
-            </div>
-            <div class="mini-toggle">
-              <button type="button" class="tiny-btn active" data-logmode="plain">Plain English</button>
-              <button type="button" class="tiny-btn" data-logmode="raw">Raw JSON</button>
-            </div>
-          </div>
-          <div class="timeline-scroll tall-scroll" id="fullNegLog"></div>
-        </article>
-      </div>
-    </section>
-
-    <!-- VIEW 3: CALENDAR, PRESSURE MAP & BENCHMARKS -->
     <section id="view-calendar" class="wide-view" hidden>
-      <article class="card glass">
-        <div class="card-head wrap-head">
-          <div>
-            <h2 id="calTitle">Two-Week Timetable</h2>
-            <p class="sub-muted" id="calSubtitle"></p>
+      <div class="card-head">
+        <div><h2 id="calTitle">Calendar</h2><p id="calSubtitle"></p></div>
+        <div id="calControls">
+          <div class="mini-toggle">
+            <button class="active" data-calscope="public">Team</button>
+            <button data-calscope="personal" id="personalCal">Member</button>
           </div>
-          <div class="cal-controls" id="calControls">
-            <div class="mini-toggle">
-              <button type="button" class="tiny-btn active" data-calscope="personal">My Private View</button>
-              <button type="button" class="tiny-btn" data-calscope="public">Public Shared Calendar</button>
-            </div>
-            <div class="mini-toggle">
-              <button type="button" class="tiny-btn active" data-calgroup="device">By Resource</button>
-              <button type="button" class="tiny-btn" data-calgroup="person">By Member</button>
-            </div>
+          <div class="mini-toggle" id="groupControls">
+            <button class="active" data-calgroup="device">By resource</button>
+            <button data-calgroup="person">By member</button>
           </div>
         </div>
-        <div id="calendarTables" class="cal-tables"></div>
-      </article>
-
-      <div class="neg-grid">
-        <article class="card glass">
-          <div class="card-head">
-            <div>
-              <h2>Resource Pressure Map</h2>
-              <p class="sub-muted">Daily utilization (%) across concluded shared equipment</p>
-            </div>
-          </div>
-          <div id="pressureHeatmap"></div>
-        </article>
-
-        <article class="card glass">
-          <div class="card-head">
-            <div>
-              <h2>Benchmark Comparison</h2>
-              <p class="sub-muted">Live comparison on concluded equipment &amp; demand</p>
-            </div>
-          </div>
-          <div id="benchmarkTable"></div>
-        </article>
+      </div>
+      <div id="calEmpty" class="blank">
+        <span data-icon="calendar"></span><h3>No bookings yet</h3>
+        <p>Confirm a request with a personal agent to see it here.</p>
+        <button class="btn-accent" data-view="overview">Open agent network</button>
+      </div>
+      <div id="calendarTables"></div>
+      <details id="utilization"><summary>Equipment use · Week 1</summary><div id="pressureHeatmap"></div></details>
+    </section>
+    <section id="view-negotiation" class="wide-view" hidden>
+      <div class="card-head">
+        <div><h2>Negotiation</h2><p id="meetingStatsLine"></p></div>
+        <button class="btn-ghost" id="reportOutageBtn" hidden>Report downtime</button>
+      </div>
+      <div id="negEmpty" class="blank">
+        <span data-icon="branches"></span><h3>No conflicts to review</h3>
+        <p>When requests overlap, you’ll see how LabPal coordinates them here.</p>
+        <button class="btn-accent" data-view="overview">Open agent network</button>
+      </div>
+      <div id="negResults" hidden>
+        <div id="meetingAvatars"></div>
+        <div class="neg-grid">
+          <article>
+            <h3>Scheduling conflicts</h3>
+            <div id="clashTabs"></div>
+            <div id="clashSceneDetail"></div>
+          </article>
+          <article><h3>Agent exchange</h3><div id="exchange"></div><details id="history"><summary>All activity</summary><div id="fullNegLog"></div></details></article>
+        </div>
       </div>
     </section>
   </main>
 
-  <!-- Slide-over Private Memory, Equipment Catalog, Voice & API Settings Drawer -->
-  <aside class="drawer glass" id="briefingDrawer" hidden>
-    <div class="drawer-head">
-      <div>
-        <small class="eyebrow">PRIVATE AGENT MEMORY &amp; SETTINGS</small>
-        <h2 id="drawerTitle">Private Memory</h2>
+  <dialog id="memberDialog" aria-labelledby="newTitle">
+    <form id="memberForm">
+      <h2 id="newTitle">Add a member</h2>
+      <p>LabPal creates a personal agent for this member and connects it to the team calendar.</p>
+      <label>Member name
+        <input id="memberName" type="text" maxlength="48" autocomplete="off" placeholder="Optional" autofocus>
+      </label>
+      <p>Anyone using this workspace can switch between its members.</p>
+      <div class="modal-actions">
+        <button class="btn-ghost" type="button" id="cancelMember">Cancel</button>
+        <button class="btn-accent" type="submit">Create agent</button>
       </div>
-      <button type="button" class="btn-ghost" id="closeDrawerBtn">✕</button>
+    </form>
+  </dialog>
+  <dialog class="drawer" id="agenda" aria-labelledby="agendaHeading">
+    <div class="drawer-head">
+      <h2 id="agendaHeading">Member schedule</h2>
+      <button id="closeAgenda" data-icon="close" aria-label="Close schedule"></button>
     </div>
-    <div class="drawer-body" id="drawerBody"></div>
-  </aside>
+    <p id="agendaSub"></p>
+    <div class="mini-toggle" id="overviewPlanToggle" hidden>
+      <button class="active" data-planmode="after">Coordinated</button>
+      <button data-planmode="before">Solo</button>
+    </div>
+    <div id="overviewAgendaList"></div>
+  </dialog>
+  <dialog class="drawer" id="briefingDrawer" aria-labelledby="drawerTitle">
+    <div class="drawer-head">
+      <h2 id="drawerTitle">Memory &amp; settings</h2>
+      <button id="closeDrawerBtn" data-icon="close" aria-label="Close settings"></button>
+    </div>
+    <div id="drawerBody"></div>
+    <button id="resetWorkspaceBtn" class="btn-ghost">Reset workspace</button>
+  </dialog>
+  <dialog class="glass-modal" id="liveDialog" aria-labelledby="liveTitle">
+    <form id="liveForm" autocomplete="off">
+      <h3 id="liveTitle">Gemini Live</h3>
+      <p>Talk to LabPal and interrupt at any time. Only the Confirm button can apply a draft.</p>
+      <p>Starting a call sends microphone audio, the current member’s name, equipment names and scheduling replies to Google. Gemini API usage may be billed.</p>
+      <label id="liveKeyLabel">Your Gemini API key for this call
+        <input type="password" id="liveKey" class="drawer-input" autocomplete="off" placeholder="Gemini API key">
+      </label>
+      <p id="liveAccess"></p>
+      <div class="modal-actions">
+        <button type="button" id="cancelLive" class="btn-ghost">Cancel</button>
+        <button type="submit" class="btn-accent">Start live call</button>
+      </div>
+    </form>
+  </dialog>
 
-  <!-- Outage Modal -->
   <dialog class="glass-modal" id="editDialog" aria-labelledby="editTitle">
     <form id="editForm">
       <h3 id="editTitle">Edit request</h3>
@@ -237,9 +207,9 @@
 
   <dialog class="glass-modal" id="outageDialog">
     <form id="outageForm" method="dialog">
-      <h3>Simulate Equipment Breakdown</h3>
-      <p class="sub-muted">Blocks a concluded shared resource and triggers immediate multi-agent renegotiation.</p>
-      <label>Concluded Resource
+      <h3>Report equipment downtime</h3>
+      <p class="sub-muted">LabPal will reschedule affected bookings.</p>
+      <label>Equipment
         <select id="outDevice"></select>
       </label>
       <label>Day
@@ -254,7 +224,7 @@
         </label>
       </div>
       <div class="modal-actions">
-        <button type="submit" class="btn-accent" value="apply">Trigger Renegotiation</button>
+        <button type="submit" class="btn-accent" value="apply">Apply downtime</button>
         <button type="button" class="btn-ghost" id="cancelOutageBtn">Cancel</button>
       </div>
     </form>
@@ -296,8 +266,11 @@
   </dialog>
 
   <script src="engine.js"></script>
+  <script src="intake.js"></script>
   <script src="agents.js"></script>
   <script src="negotiate.js"></script>
+  <script src="voice.js"></script>
+  <script src="live.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

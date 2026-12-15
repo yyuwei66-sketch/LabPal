@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const E = require('./engine.js');
 for (const microscopy of [false,true]) {
-  const lab=E.demo(microscopy), p=E.schedule(lab);
+  const lab=require('./tests/fixtures.cjs').workload(microscopy), p=E.schedule(lab);
   assert.deepEqual(p.errors,[]);assert.equal(Object.keys(p.slots).length,24);
   // Check the exported slots independently of the scheduler.
   const devices=new Set(),people=new Set();

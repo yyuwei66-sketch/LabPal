@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const E = require('./engine.js');
 const A = require('./agents.js');
 
-const profiles = A.demoProfiles();
+const profiles = require('./tests/fixtures.cjs').profiles();
 const before = A.beforeNegotiation(profiles);
 
 // 1. Every solo draft is valid for that student alone.
@@ -21,7 +21,7 @@ for (const p of profiles) {
     assert.ok(!shared.includes(s), 'Leaked private text: ' + s);
 }
 
-// 4. The demo scenario contains the intended clashes.
+// 4. The test scenario contains the intended clashes.
 const key = c => c.tasks.slice().sort().join('+');
 assert.deepEqual(before.clashes.map(key).sort(), ['A1+W1', 'A3+W2', 'A4+N3', 'N2+W3']);
 

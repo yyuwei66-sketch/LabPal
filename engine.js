@@ -99,18 +99,6 @@ const LabEngine = (() => {
     l.tasks.push(copy);next.forEach(x=>x.deps=[...new Set([...x.deps,copy.id])]);
     return [copy.id,...next.map(x=>x.id)];
   }
-  function demo(micro=false) {
-    const devices=micro?['Imaging station','Optical microscope','Analysis desk']:['Preparation bench','Gas permeation rig','Analysis desk'];
-    const people=['Alex Tan','Mira Lee','Sam Lim'].map((name,i)=>({name,skills:[...devices],windows:Array.from({length:days},(_,d)=>[d,i===2?2:0,i===1?16:20])}));
-    const tasks=[];
-    for(let i=0;i<8;i++){
-      const sample=(micro?'Slide ':'Membrane ')+String.fromCharCode(65+i), prefix=String.fromCharCode(65+i),person=people[i%3].name;
-      for(let j=0;j<3;j++)tasks.push({id:prefix+(j+1),sample,title:(micro?['Mount specimen','Capture images','Review images']:['Prepare sample','Measure gas permeation','Review measurements'])[j],device:devices[j],person,duration:[2,6,2][j],attendance:j===1?'edges':'full',deps:j?[prefix+j]:[]});
-    }
-    Object.assign(tasks[0],{fixed:0,done:true});Object.assign(tasks[1],{fixed:2,done:true});Object.assign(tasks[7],{fixed:67});
-    tasks[15].ready=100;tasks[18].ready=120;tasks[21].ready=140;
-    return {name:micro?'Microscopy lab':'Gas separation lab',start:'2026-12-07',now:8,devices,people,tasks,outages:[]};
-  }
-  return {days,perDay,horizon,at,dates,when,schedule,audit,validate,repeat,demo};
+  return {days,perDay,horizon,at,dates,when,schedule,audit,validate,repeat};
 })();
 if(typeof module!=='undefined')module.exports=LabEngine;
