@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: labpal-review
+    runtime: node
+    branch: general-preview
+    region: singapore
+    plan: free
+    autoDeployTrigger: "off"
+    buildCommand: node --check server.cjs && node check-intake.cjs && node check-limits.cjs && node check-options.cjs && node check-cloud.cjs && node check-live.cjs
+    startCommand: node server.cjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: REVIEW_HASH
+        sync: false
+      - key: REVIEW_UNTIL
+        sync: false

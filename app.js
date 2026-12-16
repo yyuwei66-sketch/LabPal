@@ -407,6 +407,7 @@
       confirm(id, accept, proposalId) {
         const ag = agents.find(a => a.id === id) || agents[0];
         ag.checkDraft(proposalId);
+        if (typeof accept !== 'boolean') throw Error('Please confirm or discard the draft.');
         if (accept) {
           const conf = ag.confirmProposal(sharedDevices);
           for (const d of conf.discoveredDevices || []) if (!sharedDevices.includes(d)) sharedDevices.push(d);
@@ -540,6 +541,13 @@
 
   const live = LabLive.create({
     normalizeAddress: LabIntake.normalizeAddress,
+    reconcile: (text,intent) => A.reconcileLive(text,intent,appState.devices),
+    busy: () => busy,
+    pauseFor: text => {
+      const options = appState.viewer.pendingProposal?.choices?.options;
+      if (!text || (options && (A.slotChoice(text,options) ?? -1) >= 0)) return 1900;
+      return LabVoice.pauseFor(text);
+    },
     render: () => voice.render(),
     audible: () => ttsEnabled,
     error: message => outputError(message),
@@ -624,10 +632,12 @@
       $('voiceStop').hidden = !mode;
       $('voiceStop').textContent = call ? 'End call' : 'Stop dictation';
       $('voiceInterrupt').hidden = !speaking;
-      $('voiceSend').hidden = live.active || !call || speaking;
+      $('voiceSend').hidden = !call || speaking || (live.active && !live.canSend);
       $('voiceSend').disabled = busy || !LabVoice.canSend(text);
       $('voiceCue').textContent = live.active ? (!live.ready ? 'Connecting to Gemini Live…'
         : speaking ? 'Gemini Live · Talk to interrupt' : busy ? 'Gemini Live · Checking schedule'
+        : live.waiting ? 'Still listening · Continue or send now'
+        : live.canSend ? 'Gemini Live · Pause to send'
         : ttsEnabled ? 'Gemini Live · Listening' : 'Gemini Live · Sound off')
         : dictating ? 'Dictating · Stop to review before sending'
         : speaking && !started ? 'Preparing audio…'
@@ -739,7 +749,7 @@
     for (const id of ['askInput', 'sendBtn', 'micBtn', 'reviewEdit', 'cancelEdit', 'editRequest']) {
       $(id).disabled = value;
     }
-    document.querySelectorAll('[data-action]').forEach(btn => { btn.disabled = value; });
+    document.querySelectorAll('[data-action],[data-times]').forEach(btn => { btn.disabled = value; });
     $('startCall').disabled = value;
     $('geminiCall').disabled = value;
     voice.render();
@@ -775,7 +785,9 @@
     if (!revisionOf) clearOriginal();
     voice.interrupt();
     const token = voice.epoch;
-    const continuationOf = fromCall ? appState.viewer.pendingProposal?.id : undefined;
+    const pending = appState.viewer.pendingProposal;
+    const selecting = !revisionOf && (A.followUpIntent(clean) || A.slotChoice(clean,pending?.choices?.options) !== null);
+    const continuationOf = fromCall || selecting ? pending?.id : undefined;
     setBusy(true);
     if (revisionOf) $('editStatus').textContent = 'Checking changes…';
     else if (!fromCall) $('askInput').value = '';
@@ -785,8 +797,8 @@
     try {
       let message = clean;
       // A standalone paraphrase cannot see the agent's unfinished booking.
-      const contextual = appState.viewer.awaitingDetails || A.followUpIntent(clean) || /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(clean) || /\btomorrow\b/i.test(clean)
-        || Object.keys(LabIntake.limits(A.normalizeIntake(clean)).values).length > 0;
+      const contextual = appState.viewer.awaitingDetails || selecting || LabIntake.schedulingGuard(clean) || LabIntake.availabilityQuestion(clean) || A.optionRequest(clean) || /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(clean) || /\btomorrow\b/i.test(clean)
+        || Object.keys(LabIntake.limits(A.normalizeIntake(LabIntake.spokenRequest(clean))).values).length > 0;
       if (!contextual && !LabIntake.isGreeting(clean) && (reviewKey || (liveCall && hasLiveServer))) {
         const r = await fetch('/api/understand', {method:'POST',redirect:'error',
           headers:{...reviewHeaders(),'Content-Type':'application/json'},
@@ -817,7 +829,8 @@
         else $('editStatus').textContent = 'No revised draft yet. ' + res.consultation.reply;
       }
       renderAll();
-      if (liveCall) return res.consultation?.reply;
+      if (liveCall) return res.consultation?.spokenReply || res.consultation?.reply;
+      if (live.active && res.consultation?.reply) return live.receipt(res.consultation.reply);
       if (res.consultation?.reply && !editor.open) {
         voice.say(res.consultation.spokenReply || res.consultation.reply, token);
       }
@@ -945,14 +958,23 @@
         return `<div class="msg-user">${esc(m.text)}</div>`;
       }
       const showConfirm = pending && m.proposalId === pending.id;
+      const choices = showConfirm && pending.choices;
+      const canSuggest = showConfirm && !choices && pending.items.length === 1 && pending.items[0].kind === 'add_task';
+      const askTimes = '<button type="button" class="btn-ghost" data-times="Show time options">Find times</button>';
       return `
         <div class="msg-agent ${m.kind === 'report' ? 'schedule-report' : ''} ${showConfirm ? 'readback' : ''}">
           <span class="agent-dot"></span>
           <div class="agent-body">
-            <div>${esc(m.text)}</div>
+            <div>${esc(choices ? choices.prompt : m.text)}</div>
+            ${!pending && viewer.canSuggest && m === prof.chat.at(-1) ? `<div class="confirm-inline">${askTimes}</div>` : ''}
+            ${choices ? `<div class="time-options" role="group" aria-label="Available start times">
+              ${choices.options.map((slot,i) => `<button type="button" data-times="Option ${i+1}" aria-pressed="${choices.selected===i}">
+                <span>${i+1}</span>${esc(A.formatSlot(slot,choices.duration))}</button>`).join('')}
+              </div><small class="time-hint">${choices.selected === null ? 'Choose by number or start time. Your calendar is unchanged.' : 'Only confirmation sends this request to the other agents.'}</small>` : ''}
             ${showConfirm ? `
               <div class="confirm-inline">
-                <button type="button" class="btn-accent" data-action="confirm-yes">Confirm &amp; coordinate</button>
+                ${choices && choices.selected === null ? '' : '<button type="button" class="btn-accent" data-action="confirm-yes">Confirm &amp; coordinate</button>'}
+                ${canSuggest ? askTimes : ''}
                 <button type="button" class="btn-ghost" data-action="edit-request" aria-haspopup="dialog">Edit</button>
                 <button type="button" class="btn-ghost" data-action="discard-request">Discard</button>
               </div>
@@ -972,7 +994,8 @@
     }
 
     feed.innerHTML = items.join('');
-    feed.scrollTop = feed.scrollHeight;
+    // The replay and call controls resize the feed at the end of this turn.
+    requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; });
   }
 
   // Only directory cards and published bookings enter the shared network.
@@ -1105,6 +1128,7 @@
           <p class="tl-desc">
             <strong style="color:light-dark(#172539, #f1f5f9)">${esc(t.title)}</strong> · ${esc(t.device)} · ${esc(t.id)}
             ${bounds ? `<br><small>${esc(bounds)}</small>` : ''}
+            ${s != null && !appState.viewer.pendingProposal && !appState.viewer.awaitingDetails ? `<br><button type="button" class="btn-ghost" data-times="Show time options for ${esc(t.id)}">Find other times</button>` : ''}
             ${planMode === 'after' && reason ? `<br><small style="color:light-dark(#075985, #7dd3fc)">${esc(reason)}</small>` : ''}
           </p>
         </div>
@@ -1524,6 +1548,15 @@
       return;
     }
 
+    const timeButton = ev.target.closest('[data-times]');
+    if (timeButton) {
+      if (busy || voice.mode === 'dictation') return;
+      if ($('agenda').open) $('agenda').close();
+      if (live.active) live.interrupt();
+      await submitConsultation(timeButton.dataset.times,null,true);
+      return;
+    }
+
     const confirmAct = ev.target.closest('[data-action]');
     if (confirmAct) {
       if (confirmAct.dataset.action === 'edit-request') openEditor();
@@ -1565,8 +1598,10 @@
 
     const delBtn = ev.target.closest('[data-delkind]');
     if (delBtn) {
+      if (busy || (delBtn.dataset.delkind === 'unavailable' && !confirm('Remove this busy period and recalculate the team schedule?'))) return;
       const res = await apiPost('/api/memory/delete', {
         agentId: activeAgentId,
+        confirmed: delBtn.dataset.delkind === 'unavailable',
         kind: delBtn.dataset.delkind,
         index: Number(delBtn.dataset.delidx)
       });
@@ -1601,7 +1636,7 @@
   $('micBtn').onclick = () => voice.mode === 'dictation' ? voice.stopDictation() : voice.start('dictation');
   $('orbStage').onclick = () => live.active || voice.mode === 'call' ? exitVoice() : voice.start('call');
   $('startCall').onclick = () => voice.start('call');
-  $('voiceSend').onclick = () => voice.sendTurn();
+  $('voiceSend').onclick = () => live.active ? live.sendTurn() : voice.sendTurn();
   $('voiceInterrupt').onclick = () => live.active ? live.interrupt() : voice.interrupt();
   $('voiceStop').onclick = () => {
     if (voice.mode === 'dictation') {
@@ -1667,7 +1702,7 @@
 
   function resetWorkspace() {
     if (busy || !confirm('Reset this workspace for all members? This clears requests, messages and schedules.')) return;
-    return changeWorkspace(async () => (await apiPost('/api/reset', {agentId:activeAgentId})).state, true);
+    return changeWorkspace(async () => (await apiPost('/api/reset', {agentId:activeAgentId,confirmed:true})).state, true);
   }
 
   $('resetWorkspaceBtn').onclick = resetWorkspace;
@@ -1679,12 +1714,14 @@
     if (busy) return;
     const fromSlot = Number($('outFrom').value), toSlot = Number($('outTo').value);
     if (toSlot <= fromSlot) return alert('End time must be after the start time.');
+    const start = Number($('outDay').value) * E.perDay + fromSlot;
+    if (!confirm(`Mark ${$('outDevice').value} unavailable ${A.formatSlot(start,toSlot-fromSlot)} and recalculate the team schedule?`)) return;
     exitVoice();
     setBusy(true);
     setOrbMode('Negotiating');
     try {
       const res = await apiPost('/api/outage', {
-        agentId: activeAgentId, device: $('outDevice').value,
+        confirmed: true, agentId: activeAgentId, device: $('outDevice').value,
         day: Number($('outDay').value), fromSlot, toSlot
       });
       $('outageDialog').close();

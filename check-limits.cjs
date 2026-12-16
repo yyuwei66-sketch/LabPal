@@ -26,6 +26,37 @@ function setup() {
 }
 
 (async () => {
+  // All three request the same hour. A flexible agent taking the nearest
+  // alternative first would block the only valid move for the middle deadline.
+  for (const order of ['012','021','102','120','201','210']) {
+    const team = setup();
+    team.w.addMember('Second'); team.w.addMember('Third');
+    const deadlines = ['10 am','11 am','12 pm'];
+    const assigned = {};
+    for (const [index,priority] of Array.from(order).entries()) {
+      const task = await team.say(index+1,'I need the scanner on Tuesday at 9 am for one hour. '+
+        'Samples ready Tuesday at 9 am. Finish by Tuesday at '+deadlines[priority]+'.');
+      assigned[task.id] = 22+2*Number(priority);
+    }
+    const n = team.state();
+    assert.deepEqual(n.finalSlots,assigned,order);
+    assert.equal(n.initialClashesCount,3);
+    assert.equal(n.remainingClashesCount,0);
+    assert.deepEqual(n.auditErrors,[]);
+    assert.deepEqual(n.missedDeadlines,[]);
+    assert.equal(n.clashScenes.length,2);
+    assert.equal(Object.values(n.creditDelta).reduce((sum,x)=>sum+x,0),0);
+    for (const scene of n.clashScenes) {
+      const log = n.rawLog.filter(m=>m.body.clash===scene.id);
+      assert.deepEqual(log.map(m=>m.type),['CLASH','OFFER','ACCEPT','COMMIT']);
+      const [,offer,accept,commit] = log;
+      assert.equal(offer.from,accept.to);
+      assert.equal(offer.to,accept.from);
+      assert.equal(offer.body.alternative.start,accept.body.start);
+      assert.equal(commit.body.start,n.finalSlots[commit.body.task]);
+    }
+  }
+  console.log('PASS: six agent orders, constrained three-way collision and protocol receipts');
   const {w,state,say} = setup();
   w.addMember('Alex'); w.addMember('Maya');
   const first = await say(1, 'I need the HPLC for two hours on Tuesday at 9 am. My samples won’t be ready until Tuesday morning.');

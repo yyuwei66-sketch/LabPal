@@ -273,13 +273,82 @@ const LabAgents = (() => {
   }
 
   /* ---------- Unified Personal Agent Class ---------- */
-  // Match only contextual questions and relative moves, not new booking requests.
+  // Resolve only a complete selection. Alternatives, negations and unknown
+  // times must never be converted to an ordinal by a language model.
+  function slotChoice(text, options = []) {
+    const correction = options.length && text.length < 180 && text.match(/^(.+?)\s*[,–—-]?\s+(?:sorry|actually|i mean|make that|no i meant)[,\s]+(.+)$/i);
+    if (correction) {
+      const previous = slotChoice(correction[1],options);
+      if (previous !== null) return slotChoice(correction[2],options) ?? -1;
+    }
+    const q = text.toLowerCase().trim().replace(/^hi labpal[,\s]+/,'').replace(/[.?!。！？，,]+$/, '').replace(/\s+/g,' ')
+      .replace(/\b([ap])\.m\.?/g,'$1m').replace(/,? please$/, '')
+      .replace(/^(?:please |i(?:'|’)ll |i will |i would like |i(?:'|’)d like |let(?:'|’)s |can i |can we )+/, '')
+      .replace(/^(?:choose|pick|take|have|go with|use|select|prefer|i prefer|i want|make it|book|try) /,'')
+      .replace(/^(?:the |at )+/,'').replace(/ (?:instead|works for me)$/, '')
+      .replace(/^(first|second|third|last|earliest|latest|1st|2nd|3rd) (?:one|option|slot|time)$/, '$1');
+    const rank = q.match(/^(?:(?:option|choice|slot|number|plan) (?:number )?)?#?(1st|2nd|3rd|first|second|third|one|two|three|\d+)$/);
+    if (rank) {
+      const n = ({first:1,one:1,second:2,two:2,third:3,three:3})[rank[1]] ?? parseInt(rank[1],10);
+      return n > 0 && n <= options.length ? n - 1 : -1;
+    }
+    const cn = q.match(/^(?:我)?(?:选|选择|要|就选)?第?([一二三123])(?:个|项|种|个方案|方案)$/);
+    if (cn) return slotChoice('option ' + ('一二三'.indexOf(cn[1])+1 || cn[1]),options);
+    if (q === 'last') return options.length-1;
+    if (/^(earliest|latest|最早的?|最晚的?)$/.test(q)) {
+      const target = /earliest|早/.test(q) ? Math.min(...options) : Math.max(...options);
+      return options.indexOf(target);
+    }
+    const time = q.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+    if (time && (time[2] || time[3])) {
+      const h = Number(time[1]), m = Number(time[2] || 0);
+      if ((time[3] && (!h || h>12)) || ![0,30].includes(m)) return -1;
+      const hour = time[3] ? h%12 + (time[3]==='pm'?12:0) : h;
+      return options.findIndex(slot => slot%E.perDay === (hour-8)*2 + m/30);
+    }
+    if (/^(?:yes|confirm|yes confirm|confirm it)$/.test(q) ||
+        options.length && /\b(?:option|first|second|third|earliest|latest|either)\b|第.+个|^\d/.test(q)) return -1;
+    return null;
+  }
+
+  function canSuggest(plan) {
+    const days = plan?.periods?.filter(w=>!w.excluded);
+    return !!plan?.device && plan.hours > 0 && plan.hours <= 10 && Number.isInteger(plan.hours*2)
+      && days?.length === 1 && !days[0].description;
+  }
+
+  function optionRequest(text) {
+    const match = text.match(/^(?:(?:can|could|would) you |please )?(?:show|give|find|suggest|list)(?: me)? (?:some |three |3 |a couple of |a few )?(?:available |free )?(?:time )?(?:options|slots|times) for (.+)$/i);
+    if (!match || !/\b(?:hours?|hrs?|minutes?|mins?|monday|tuesday|wednesday|thursday|friday)\b/i.test(match[1])) return null;
+    return 'I need ' + match[1].replace(/[?!.]+$/,'')
+      .replace(/\bafter (?=\d{1,2}(?::\d{2})?\s*(?:am|pm)\b)/i,'not before ');
+  }
+
+  // Live's captioner can punctuate a spoken duration as a clock time
+  // after a pause. Use the model's audio interpretation only to corroborate
+  // the same number and unit. Keep all other captioned constraints intact.
+  const ambiguousDuration = /\s+(?:for|four|4)[.,]?\s+(\d{1,2}):(00|30)\b(?!\s*[ap]\.?m\b)/i;
+  function reconcileLive(text, interpretation, catalog = []) {
+    if (!optionRequest(text)) return text;
+    const match = text.match(ambiguousDuration);
+    if (!match) return text;
+    const hours = Number(match[1]) + Number(match[2])/60;
+    const interpreted = normalizeIntake(interpretation).match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/ig) || [];
+    const knownNumberedDevice = catalog.some(d => /\b(?:four|4)$/i.test(d) && text.toLowerCase().includes(d.toLowerCase()));
+    if (!knownNumberedDevice && hours>0 && hours<=10 && interpreted.length===1 && parseFloat(interpreted[0])===hours)
+      return text.replace(ambiguousDuration,' for '+hours+(hours===1?' hour':' hours'));
+    return text;
+  }
+
   function followUpIntent(text) {
-    const q = text.toLowerCase().trim().replace(/[.?!]+$/, '').replace(/\s+/g,' ');
+    const q = text.toLowerCase().trim().replace(/^hi labpal[,\s]+/,'').replace(/[.?!]+$/, '').replace(/\s+/g,' ');
     if (/^(?:what(?:'s|’s| has)? changed(?: while i was away| since i left| in my schedule)?|any (?:updates|changes)(?: to my schedule)?|catch me up)$/.test(q)) return 'recap';
     if (/^(?:why|(?:can you )?explain why)\b/.test(q) && /\b(?:mov(?:e|ed)|rescheduled?|shift(?:ed)?|changed?)\b/.test(q)) return 'why';
     if (/^(?:that(?:'s|’s| is) too early[.,]? )?(?:i (?:can only|can) (?:come|start|make it) |only |how about |what about )?after lunch(?: instead)?$/.test(q)) return 'lunch';
     if (/\b(?:not|don't|never|cancel|before|after|tomorrow|at|by|hours?|minutes?|monday|tuesday|wednesday|thursday|friday)\b/.test(q)) return null;
+    const multi = q.match(/^(?:(?:can|could|would) you |please )?(?:(?:show|give|find|suggest|offer|list)(?: me)? |what |are there )?(?:some |any |the |three |3 )?(?:(earlier|later|other|alternative|available|free) )?(?:time )?(?:options|slots|times|alternatives)(?: are available| do i have)?(?: for (?:my |the )?[\w -]+)?(?: please)?$/);
+    if (multi || /^(?:还有哪些时间|其他时间|推荐时间|看看其他时间)[？。]?$/.test(q))
+      return ['earlier','later'].includes(multi?.[1]) ? multi[1]+'Options' : 'options';
     if (/^(?:(?:can|could|would) you |please |is there )?(?:find |get |move |make |try |suggest )?(?:me |it |my booking |my appointment |(?:m\d+_|[a-z])\d+ )?(?:an? |something |any |a bit )?(?:earlier|later)(?: (?:slot|time|one))?(?: for (?:my |the )?[\w -]+)?(?: please)?$/.test(q)) return /\bearlier\b/.test(q) ? 'earlier' : 'later';
     return null;
   }
@@ -317,6 +386,7 @@ const LabAgents = (() => {
         profile: clone(this.profile),
         state: this.state,
         awaitingDetails: !!this.scheduleContext,
+        canSuggest: canSuggest(this.scheduleContext),
         pendingProposal: clone(this.pendingProposal),
         explanations: clone(this.explanations)
       };
@@ -335,15 +405,100 @@ const LabAgents = (() => {
         this.profile.tasks.some(other => other.deps.includes(t.id) && e === other.id + ': prerequisite unfinished'));
     }
 
-    _followUp(intent, text, slots) {
+    // Use a private copy so testing a new run cannot consume an ID, register
+    // equipment or alter any agent's plan.
+    _slotSearch(item, slots, catalog) {
+      let agent = this, task;
+      if (item.kind === 'add_task') {
+        agent = new AuraAgent(this.profile);
+        agent.issuedIds = new Set(this.issuedIds);
+        const added = agent._applyItem(item, agent.profile.tasks.at(-1)?.id, catalog);
+        task = agent.profile.tasks.find(t => t.id === added.newTaskId);
+      } else task = this._findTargetTask(item);
+      const lab = labFromPackets([agent.sharePacket()], upcomingMondayIso(), this.occupied || []);
+      const fits = slot => (!item.relativeMove || slots[item.task] === item.original)
+        && agent._moveFits(task,slot,slots,lab);
+      return {task,fits};
+    }
+
+    _timeOptions(item, slots, catalog, intent, anchor, chooseFirst = false) {
+      const {task:t,fits} = this._slotSearch(item, slots, catalog);
+      const base = item.day * E.perDay;
+      const earliest = Math.max(base, t.ready ?? 0, item.afterLunch ? base+10 : 0);
+      const end = Math.min(base + E.perDay, t.deadline ?? E.horizon);
+      const available = [];
+      for (let n = earliest; n+t.duration <= end; n++) {
+        if (intent === 'earlier' && n >= anchor || intent === 'later' && n <= anchor) continue;
+        if (n === item.original && intent !== 'lunch' || !fits(n)) continue;
+        available.push(n);
+      }
+      if (!available.length) return {intent:'ask',items:[],source:'local',readback:
+        'No ' + (intent === 'lunch' ? 'after-lunch' : intent === 'options' ? 'available' : intent) + ' slot fits on ' + DAY_NAMES[item.day] +
+        ' within your limits and current availability.' + (this.pendingProposal ? ' Your previous draft is still open.' : '') + ' Your calendar is unchanged.'};
+      if (intent === 'earlier') available.reverse();
+      // Spread open-ended choices across the day. Directional requests keep
+      // the nearest valid recommendation first.
+      const options = intent==='options' && available.length>3
+        ? [available[0],available[Math.floor(available.length/2)],available.at(-1)] : available.slice(0,3);
+      const details = [t.device + (item.task ? ' ('+t.id+') · '+formatSlot(item.original,t.duration) : ''),
+        item.title && item.title !== t.device ? item.title : '', item.hours ? item.hours+'h' : '',
+        item.afterLunch || t.ready != null ? 'earliest start '+formatSlot(earliest) : '',
+        t.deadline != null ? 'finish by '+DAY_NAMES[Math.floor((t.deadline-1)/20)]+' '+E.at((t.deadline-1)%20+1) : '',
+        t.deps.length ? 'after '+t.deps.join(', ') : ''].filter(Boolean).join(' · ');
+      return this._optionDraft(item,{options,details,duration:t.duration},chooseFirst ? 0 : null,true);
+    }
+
+    _optionDraft(item, {options,details,duration}, selected, listAll = false) {
+      const next = {...item};
+      if (selected !== null) next.from = E.at(options[selected]%E.perDay);
+      else delete next.from;
+      const when = d => ['Monday','Tuesday','Wednesday','Thursday','Friday'][d%5] + (d>=5?' next week':'');
+      const day = when(item.day);
+      const requestText = item.task ? 'Move '+item.task+' to '+day+(next.from?' at '+next.from:'') :
+        'I need the '+item.device+(item.title?' for the '+item.title:'')+' for '+item.hours+' hours on '+day+(next.from?' at '+next.from:'')+
+        (item.ready!=null?'. Samples ready '+when(Math.floor(item.ready/20))+' at '+E.at(item.ready%20):'')+
+        (item.by?'. Finish by '+when(item.by.day)+' at '+item.by.time:'')+
+        (item.deps||[]).map(id=>'. After '+id).join('');
+      const prompt = selected === null ? 'Choose a time for ' + details + '.'
+        : 'Draft: ' + details + ' → ' + formatSlot(options[selected],duration) + '. Confirm to coordinate?';
+      const list = options.map((n,i) => (i+1)+'. '+formatSlot(n,duration)).join('\n');
+      return {intent:next.kind, requestText, items:[next], source:'local', readback:listAll ? prompt+'\n'+list : prompt,
+        choices:{options,selected,duration,details,prompt}};
+    }
+
+    _openTimes(plan, slots, catalog) {
+      const {device,periods,hours,purpose,limits={}} = plan;
+      const day = periods.find(w=>!w.excluded).day;
+      const item = {kind:'add_task',device,day,hours,title:purpose,ready:limits.ready,deps:limits.deps};
+      if (limits.deadline != null) {
+        item.by = {day:Math.floor((limits.deadline-1)/20),time:E.at((limits.deadline-1)%20+1)};
+        item.hard = true;
+      }
+      return this._timeOptions(item,slots,catalog,'options');
+    }
+
+    _followUp(intent, text, slots, catalog) {
       const reply = readback => ({intent:'ask',source:'local',items:[],readback});
       const tasks = this.profile.tasks;
       if (intent === 'recap') {
         const report = this.profile.chat.findLast(m => m.kind === 'report' && !/^Your (?:booking )?times are unchanged/.test(m.text));
         return reply(report ? 'Your latest schedule update:\n' + report.text : 'No schedule updates yet.');
       }
-      if (!tasks.length) return reply('You have no confirmed bookings yet.');
       const draft = this.pendingProposal;
+      const multi = /options$/i.test(intent);
+      if (multi && intent !== 'options') intent = intent.replace('Options','');
+      if (multi && draft?.items.length === 1 && draft.items[0].kind === 'add_task') {
+        const item = draft.items[0];
+        if (/\bfor\b/i.test(text) && !text.toLowerCase().includes(item.device.toLowerCase()))
+          return reply('Please finish your current request first. I kept it unchanged.');
+        if (!item.from && intent !== 'options') return reply('Choose a starting time first.');
+        return this._timeOptions(item,slots,catalog,intent,item.day*E.perDay+parseHalfHour(item.from,0));
+      }
+      if (multi && !draft && this.scheduleContext) {
+        if (intent !== 'options' || !canSuggest(this.scheduleContext)) return reply(this.scheduleContext.prompt);
+        return this._openTimes(this.scheduleContext,slots,catalog);
+      }
+      if (!tasks.length) return reply('You have no confirmed bookings yet.');
       const prior = draft?.items.length === 1 && draft.items[0].relativeMove ? draft.items[0] : null;
       const ids = text.toLowerCase().match(/\b(?:m\d+_|[a-z])\d+\b/g) || [];
       const resource = text.toLowerCase().match(/\bfor (?:my |the )?(.+?)(?: please)?[.!?]*$/)?.[1];
@@ -366,25 +521,35 @@ const LabAgents = (() => {
       if ((draft && (!prior || prior.task !== t.id)) || this.scheduleContext?.prompt)
         return reply('Please finish your current request first. I kept it unchanged.');
       if (start == null) return reply(label + ' is unscheduled. Please specify a new day and time.');
-      const day = Math.floor(start / E.perDay), base = day * E.perDay;
-      const anchor = prior ? prior.day * E.perDay + parseHalfHour(prior.from) : start;
+      const day = Math.floor(start / E.perDay);
+      const anchor = prior?.from ? prior.day * E.perDay + parseHalfHour(prior.from) : start;
       if (prior && prior.original !== start) return reply('Your booking changed. Discard the old draft and ask again.');
-      const lunch = intent === 'lunch' || prior?.afterLunch;
-      const earliest = Math.max(base, t.ready ?? 0, lunch ? base + 10 : 0);
-      const end = Math.min(base + E.perDay, t.deadline ?? E.horizon);
-      const lab = labFromPackets([this.sharePacket()], upcomingMondayIso(), this.occupied || []);
-      const direction = intent === 'earlier' ? -1 : 1;
-      let next = intent === 'lunch' ? earliest : anchor + direction;
-      for (; next >= earliest && next + t.duration <= end; next += direction) {
-        if (next === start && intent !== 'lunch') continue;
-        if (!this._moveFits(t,next,slots,lab)) continue;
-        const item = {kind:'object',task:t.id,day,from:E.at(next-base),relativeMove:true,original:start,afterLunch:!!lunch};
-        const bounds = lunch ? ' Earliest start: ' + formatSlot(earliest) + ' (after lunch).' : '';
-        return {intent:'object',items:[item],source:'local',readback:'Draft: ' + label + ' · ' + formatSlot(start,t.duration) +
-          ' → ' + formatSlot(next,t.duration) + '.' + bounds + ' Confirm to coordinate?'};
-      }
-      return reply('No ' + (intent === 'lunch' ? 'after-lunch' : intent) + ' slot fits on ' + DAY_NAMES[day] +
-        ' within your limits and current availability.' + (draft ? ' Your previous draft is still open.' : '') + ' Your calendar is unchanged.');
+      const item = {kind:'object',task:t.id,day,relativeMove:true,original:start,afterLunch:intent==='lunch' || !!prior?.afterLunch};
+      return this._timeOptions(item,slots,catalog,intent,anchor,!multi);
+    }
+
+    _availability([,name,period],catalog,slots) {
+      const device = canonicalizeDevice(name,catalog);
+      const text = normalizeIntake(intake.spokenRequest(period));
+      const dates = intake.windows(text);
+      const hours = text.match(/\bfor (\d+(?:\.\d+)?) hours?\b/i);
+      const at = text.match(/\bat (\d{1,2})(?::(\d\d))?\s*(am|pm)?\b/i);
+      if (dates.length!==1 || dates[0].excluded || !hours || !at || (!at[2] && !at[3]) ||
+          /\b(?:or|except|until|before|after|not)\b/i.test(text))
+        return 'Which weekday, exact start time and duration should I check for '+device+'?';
+      const [,h,m,meridiem] = at;
+      const hour = meridiem ? +h%12 + (meridiem.toLowerCase()==='pm'?12:0) : +h;
+      const offset=(hour-8)*2+Number(m||0)/30, duration=Number(hours[1])*2;
+      if ((meridiem && (+h<1 || +h>12)) || (m && !['00','30'].includes(m)) || offset<0 ||
+          !Number.isInteger(duration) || duration<1 || offset+duration>E.perDay)
+        return 'Please use half-hour steps between 08:00 and 18:00.';
+      const start=dates[0].day*E.perDay+offset;
+      const overlaps=(dev,s,end)=>dev===device && s<start+duration && start<end;
+      const blocked = this.occupied?.some(o=>overlaps(o.device,o.start,o.end)) ||
+        this.profile.tasks.some(t=>overlaps(t.device,slots[t.id],slots[t.id]+t.duration));
+      return device+' · '+formatSlot(start,duration)+(blocked
+        ? ' is unavailable on the team calendar.'
+        : ' has no booking or downtime on the team calendar. No time has been reserved.');
     }
 
     // Handle the same conversational turn in the static app and Node server.
@@ -397,20 +562,43 @@ const LabAgents = (() => {
         const greeting = {intent:'chat', items:[], source:'local', readback:"Hi! I'm LabPal. " + next};
         return {consultation:this.receiveConsultation(greeting, text, null, continuationOf), parsedSource:'local'};
       }
+      const availability = intake.availabilityQuestion(text);
+      const guard = intake.schedulingGuard(text) || (availability && this._availability(availability,catalog,slots));
+      if (guard) {
+        const parsed = {intent:'ask',source:'local',items:[],readback:guard};
+        return {consultation:this.receiveConsultation(parsed,text,revisionOf,continuationOf),parsedSource:'local'};
+      }
+      const requestOptions = !revisionOf && optionRequest(text);
       const follow = followUpIntent(text) || (this.chooseFor && /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(text.trim()) && this.chooseFor);
+      const draft = this.pendingProposal;
+      const selection = !revisionOf && !follow && (draft?.choices || !this.scheduleContext) ? slotChoice(text,draft?.choices?.options) : null;
+      if (selection !== null) {
+        if (continuationOf) this.checkDraft(continuationOf);
+        const choices = draft?.choices;
+        const reply = readback => ({intent:'ask',items:[],source:'local',readback});
+        let parsed;
+        if (!choices) parsed = reply(draft ? 'Use Confirm & coordinate to apply your draft, or ask for time options.' : 'Ask for time options for a booking first.');
+        else if (selection < 0) parsed = reply('Please choose one of the listed times by number or start time. Only Confirm & coordinate applies a draft.');
+        else if (!this._slotSearch(draft.items[0],slots,catalog).fits(choices.options[selection]))
+          parsed = reply('The calendar changed. Ask for new options before confirming.');
+        else parsed = this._optionDraft(draft.items[0],choices,selection);
+        return {consultation:this.receiveConsultation(parsed,text,draft?.id),parsedSource:'local'};
+      }
       if (follow) {
         if (revisionOf || continuationOf) this.checkDraft(revisionOf || continuationOf);
-        const parsed = this._followUp(follow,text,slots);
+        const parsed = this._followUp(follow,text,slots,catalog);
+        if (parsed.choices) this.scheduleContext = null;
         // A correction replaces only a relative move for the same booking.
         return {consultation:this.receiveConsultation(parsed,text,revisionOf || continuationOf), parsedSource:'local'};
       }
       this.chooseFor = null;
       this.followUpTask = null;
-      const intro = !revisionOf && intake.introduction(text);
+      const cleaned = intake.cleanSpeech(text);
+      const intro = !revisionOf && intake.introduction(cleaned.replace(/^I['’]m ([A-Z][a-z]+)[,.]\s+(?=(?:I need|Can I|Could I|I want)\b)/,'My name is $1. '));
       const simple = intro && (!intro.rest || /^(?:I|my|what|when|can|could|show|tell|please|how|book|schedule|need|here|let|want|Monday|Tuesday|Wednesday|Thursday|Friday)\b/i.test(intro.rest));
-      const body = simple ? intro.rest : text;
+      const body = requestOptions || (simple ? intro.rest : text);
       let previous = revisionOf ? null : this.scheduleContext;
-      let requestText = normalizeIntake(intake.cleanSpeech(body));
+      let requestText = normalizeIntake(/\b(?:move|cancel|repeat|reschedule|change|delete)\b/i.test(body) ? intake.cleanSpeech(body) : intake.spokenRequest(body));
       const dayReply = previous?.retryDay && requestText.match(/^(?:on )?(Monday|Tuesday|Wednesday|Thursday|Friday)( next week)?[.!]?$/i);
       if (dayReply) requestText = previous.retryDay.replace(/\btomorrow\b/gi, dayReply[1]) + (dayReply[2] || '');
       const relative = intake.resolveTomorrow(requestText, labStart, today);
@@ -423,7 +611,9 @@ const LabAgents = (() => {
       const constraints = booking && !edit && !relative.clarify ? intake.limits(normalized, previous?.limits, previous?.periods) : {text:normalized,values:{}};
       const core = constraints.text;
       let parsed;
-      if (relative.clarify) parsed = {clarify:relative.clarify,
+      if (requestOptions && ambiguousDuration.test(body))
+        parsed = {clarify:'I heard a number that could be a time or a duration. Please repeat the equipment, the duration in hours and the day.'};
+      else if (relative.clarify) parsed = {clarify:relative.clarify,
         context:relative.retryDay && booking && !edit ? {periods:[], retryDay:requestText} : null};
       else if (constraints.clarify) parsed = {clarify:constraints.clarify};
       else if (simple && !body) {
@@ -443,6 +633,7 @@ const LabAgents = (() => {
               : 'Nothing is scheduled' + (requested.length ? ' on those days' : ' yet') + '. Which equipment, days and session lengths would you like?'};
           }
         }
+        if (!parsed && requestOptions) parsed = {clarify:'Which equipment, day and duration should I check? Leave the start time open.'};
         if (!parsed) {
           const request = /\b(?:I (?:need|have|want to (?:use|book))|book|reserve|busy|unavailable)\b/i.test(body)
             ? core.replace(/\bmy (?:schedule|timetable)\b/gi, 'my plan') : core;
@@ -497,18 +688,20 @@ const LabAgents = (() => {
           }
         }
       }
+      if (requestOptions && !draft && canSuggest(parsed.context)) parsed = this._openTimes(parsed.context,slots,catalog);
       const prompt = parsed.clarify;
       if (!/^Member \d+$/i.test(first) && ((simple && body) || parsed.context !== undefined || parsed.requestText)) {
         const field = parsed.clarify ? 'clarify' : 'readback';
         if (parsed[field]) parsed[field] = first + ', ' + parsed[field].replace(/^Your |^Nothing |^Please |^Which |^How |^What |^To plan |^Draft:/, word =>
           word === 'Draft:' ? 'here’s the draft:' : word.toLowerCase());
       }
-      const consultation = this.receiveConsultation(parsed, text, revisionOf, continuationOf);
+      const consultation = this.receiveConsultation(parsed, text, revisionOf,
+        continuationOf || (!revisionOf && draft?.choices ? draft.id : undefined));
       if (simple) {
         this.profile.name = intro.name;
         if (this.profile.theme) this.profile.theme.initials = initialsOf(intro.name);
       }
-      if (!revisionOf && body) {
+      if (!revisionOf && body && !(draft?.choices && !consultation.proposal)) {
         if (parsed.planningWeek !== undefined) {
           // Asking for instructions must not overwrite a draft or partial answers.
           if (!this.pendingProposal && !previous?.periods.length) {
@@ -564,7 +757,7 @@ const LabAgents = (() => {
       // or silently turn a correction into another booking.
       if (previous && !parsed.clarify && items.length && intent !== 'ask' && intent !== 'chat') {
         const all = [...previous.items, ...items];
-        const additive = all.every(item => ['identity','add_task','unavailable'].includes(item.kind));
+        const additive = !previous.choices && all.every(item => ['identity','add_task','unavailable'].includes(item.kind));
         const sameKind = items.some(item => previous.items.some(old => old.kind === item.kind));
         const explicit = /^(?:and|also|then|plus|another)\b/i.test(requestText);
         if (!additive || (sameKind && !explicit) || all.filter(item => item.kind === 'identity').length > 1) {
@@ -587,10 +780,11 @@ const LabAgents = (() => {
       }
 
       this.pendingProposal = {
-        id: 'prop-' + nowTs + '-' + this.profile.chat.length,
+        id: 'prop-' + this.id + '-' + nowTs + '-' + this.profile.chat.length,
         requestText,
         intent,
         items: clone(draftItems),
+        ...(parsed.choices ? {choices:clone(parsed.choices)} : {}),
         readback,
         confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.9,
         source: parsed.source || 'llm'
@@ -609,7 +803,7 @@ const LabAgents = (() => {
 
     /* Confirm ReadBack -> update private memory & register newly concluded devices into `sharedCatalog` */
     checkDraft(id) {
-      if (!this.pendingProposal || (id && id !== this.pendingProposal.id)) {
+      if (!this.pendingProposal || id !== this.pendingProposal.id) {
         throw Error('This draft is no longer current. Review the latest request.');
       }
     }
@@ -619,12 +813,13 @@ const LabAgents = (() => {
         return { applied: [], state: this.state, outageRequests: [], discoveredDevices: [], labName: '' };
       }
       // Another member or an outage may have changed the calendar since readback.
-      const move = this.pendingProposal.items.find(i => i.relativeMove);
-      if (move) {
-        const slots = Object.fromEntries([...this.lastPlan].map(([id,row]) => [id,row.slot]));
-        const lab = labFromPackets([this.sharePacket()], upcomingMondayIso(), this.occupied);
-        const next = move.day * E.perDay + parseHalfHour(move.from);
-        if (slots[move.task] !== move.original || !this._moveFits(this._findTargetTask(move),next,slots,lab))
+      const {choices,items} = this.pendingProposal;
+      if (choices && choices.selected === null) throw Error('Choose a time before confirming.');
+      const move = items.find(i => i.relativeMove);
+      if (choices || move) {
+        const slots = Object.fromEntries([...(this.lastPlan || [])].map(([id,row]) => [id,row.slot]));
+        const item = move || items[0], next = item.day * E.perDay + parseHalfHour(item.from);
+        if ((choices && choices.options[choices.selected] !== next) || !this._slotSearch(item,slots,sharedCatalog).fits(next))
           throw Error('The calendar changed. Discard this draft and ask for a new time.');
       }
       const applied = [];
@@ -1158,7 +1353,7 @@ const LabAgents = (() => {
 
   return {
     DAY_NAMES, at, upcomingMondayIso, canonicalizeDevice, extractOpenDevice, collectDevices,
-    normalizeIntake, followUpIntent, detectHours, localChange, prepareProfiles, memberLabel, scheduleIssues, formatSlot, createBlankProfile, emptyProfiles, freeWindows, sharePacket,
+    normalizeIntake, followUpIntent, slotChoice, optionRequest, reconcileLive, detectHours, localChange, prepareProfiles, memberLabel, scheduleIssues, formatSlot, createBlankProfile, emptyProfiles, freeWindows, sharePacket,
     labFromPackets, soloDraft, findClashes, deadlineMisses, beforeNegotiation,
     AuraAgent, createAgents
   };

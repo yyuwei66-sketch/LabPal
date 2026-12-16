@@ -196,22 +196,6 @@ const LabNegotiate = (() => {
       const clashes = A.findClashes(packets, currentSlots);
       if (!clashes.length) break;
 
-      // Resolve one clash at a time and re-check downstream effects cleanly
-      const c = clashes.find(candidate => !escalated.some(blocked =>
-        blocked.tasks[0] === candidate.tasks[0] && blocked.tasks[1] === candidate.tasks[1]));
-      if (!c) break;
-      roundsUsed = round;
-      const clashId = 'c-' + (clashCounter++);
-      const [tX, tY] = c.tasks;
-      const [idX, idY] = c.agents;
-      const agX = agentMap[idX], agY = agentMap[idY];
-      const reqX = reqLookup[tX], reqY = reqLookup[tY];
-      const beforeX = currentSlots[tX], beforeY = currentSlots[tY];
-
-      emit(round, 'coordinator', `${idX},${idY}`, 'CLASH', {
-        clash: clashId, device: c.device, tasks: [tX, tY], agents: [idX, idY], from: c.from, to: c.to
-      }, `Clash on ${c.device} (${A.formatSlot(c.from, c.to - c.from)}): ${shortName(idX)} [${tX}] vs ${shortName(idY)} [${tY}]`);
-
       const mySlotsFor = agentId => Object.fromEntries(
         packets.find(p => p.agent === agentId).requests.map(r => [r.id, currentSlots[r.id]])
       );
@@ -222,8 +206,37 @@ const LabNegotiate = (() => {
           .map(([tid, s]) => ({ device: reqLookup[tid].device, start: s, end: s + reqLookup[tid].duration }))
       ];
 
-      const altResX = agX.findAlternatives(tX, mySlotsFor(idX), blocksExcluding(idX));
-      const altResY = agY.findAlternatives(tY, mySlotsFor(idY), blocksExcluding(idY));
+      // Re-evaluate after each commitment. For overlapping claims, negotiate
+      // the least flexible pair first so a broad window doesn't consume
+      // another member's only alternative. Only agents evaluate their plans.
+      const cache = new Map();
+      const alternatives = task => {
+        if (!cache.has(task)) {
+          const id = ownerLookup[task];
+          cache.set(task,agentMap[id].findAlternatives(task,mySlotsFor(id),blocksExcluding(id)));
+        }
+        return cache.get(task);
+      };
+      const pending = clashes.filter(candidate => !escalated.some(blocked =>
+        blocked.tasks[0] === candidate.tasks[0] && blocked.tasks[1] === candidate.tasks[1]));
+      if (!pending.length) break;
+      const first = pending[0];
+      const competing = pending.filter(x => x.device === first.device && x.from < first.to && first.from < x.to);
+      const room = pair => pair.tasks.reduce((sum,task)=>sum+alternatives(task).candidates.length,0);
+      const c = competing.sort((a,b)=>room(a)-room(b))[0];
+      roundsUsed = round;
+      const clashId = 'c-' + (clashCounter++);
+      const [tX, tY] = c.tasks;
+      const [idX, idY] = c.agents;
+      const reqX = reqLookup[tX], reqY = reqLookup[tY];
+      const beforeX = currentSlots[tX], beforeY = currentSlots[tY];
+
+      emit(round, 'coordinator', `${idX},${idY}`, 'CLASH', {
+        clash: clashId, device: c.device, tasks: [tX, tY], agents: [idX, idY], from: c.from, to: c.to
+      }, `Clash on ${c.device} (${A.formatSlot(c.from, c.to - c.from)}): ${shortName(idX)} [${tX}] vs ${shortName(idY)} [${tY}]`);
+
+      const altResX = alternatives(tX);
+      const altResY = alternatives(tY);
       const altX = altResX.best, altY = altResY.best;
 
       if (!altX && !altY) {

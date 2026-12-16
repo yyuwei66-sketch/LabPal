@@ -193,6 +193,7 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let raw = '';
+    req.setEncoding('utf8');
     req.on('data', chunk => {
       raw += chunk;
       if (raw.length > 512_000) {
@@ -225,6 +226,7 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = proces
       res.setHeader('Referrer-Policy','no-referrer');
       res.setHeader('X-Content-Type-Options','nosniff');
       res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://openrouter.ai; media-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+      if (url.pathname === '/healthz' && req.method === 'GET') return sendJson(res,200,{ok:true});
       if (cloud && url.pathname.startsWith('/api/')) return await gateway(req,res,url.pathname,sendJson);
       // Keep the server key on this machine. Do not expose a token issuer to
       // external origins or hosted copies of the static app.
@@ -283,6 +285,12 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = proces
       if (url.pathname === '/api/confirm' && req.method === 'POST') {
         const body = await readJsonBody(req);
         const ag = store.getAgent(body.agentId);
+        if (typeof body.accept !== 'boolean' || !body.proposalId || body.agentId !== ag.id)
+          return sendJson(res,400,{error:'Confirm or discard the current draft for this member.'});
+        if (body.proposalId !== ag.pendingProposal?.id)
+          return sendJson(res,409,{error:'This draft is no longer current. Review the latest request.'});
+        if (body.accept && ag.pendingProposal.choices?.selected === null)
+          return sendJson(res,409,{error:'Choose a time before confirming.'});
         ag.checkDraft(body.proposalId);
         if (body.accept) {
           const confirmed = ag.confirmProposal(store.getSharedDevices());
@@ -309,6 +317,7 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = proces
 
       if (url.pathname === '/api/negotiate' && req.method === 'POST') {
         const body = await readJsonBody(req);
+        if (body.confirmed !== true) return sendJson(res,400,{error:'Confirm the schedule change first.'});
         const ag = store.getAgent(body.agentId);
         const spokenSummary = store.recompute(ag.id);
         return sendJson(res, 200, { spokenSummary, state: store.buildClientState(ag.id) });
@@ -316,6 +325,7 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = proces
 
       if (url.pathname === '/api/outage' && req.method === 'POST') {
         const body = await readJsonBody(req);
+        if (body.confirmed !== true) return sendJson(res,400,{error:'Confirm the schedule change first.'});
         const ag = store.getAgent(body.agentId);
         const catalog = store.getSharedDevices();
         const device = A.canonicalizeDevice(body.device || catalog[0] || 'Shared Equipment', catalog);
@@ -331,12 +341,14 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = proces
 
       if (url.pathname === '/api/memory/delete' && req.method === 'POST') {
         const body = await readJsonBody(req);
+        if (body.kind === 'unavailable' && body.confirmed !== true) return sendJson(res,400,{error:'Confirm the schedule change first.'});
         const result = store.deleteMemoryItem(body.agentId, body.kind, Number(body.index));
         return sendJson(res, 200, result);
       }
 
       if (url.pathname === '/api/profiles' && req.method === 'POST') {
         const body = await readJsonBody(req);
+        if (body.confirmed !== true) return sendJson(res,400,{error:'Confirm the schedule change first.'});
         const nextState = store.replaceProfiles(body.profiles, body.agentId);
         return sendJson(res, 200, { state: nextState });
       }
@@ -360,6 +372,7 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = proces
 
       if ((url.pathname === '/api/reset' || url.pathname === '/api/empty') && req.method === 'POST') {
         const body = await readJsonBody(req);
+        if (body.confirmed !== true) return sendJson(res,400,{error:'Confirm the schedule change first.'});
         return sendJson(res, 200, { state: store.reset(body.agentId) });
       }
 
@@ -387,7 +400,7 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = proces
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
   const { server } = createAppServer();
-  const llm = LLM.getLlmStatus();
+  const llm = process.env.RENDER === 'true' ? null : LLM.getLlmStatus();
   server.listen(port, process.env.RENDER === 'true' ? '0.0.0.0' : '127.0.0.1', () => {
     const address = 'http://127.0.0.1:' + server.address().port + '/';
     if (process.env.RENDER === 'true') return console.log('LabPal review service ready.');

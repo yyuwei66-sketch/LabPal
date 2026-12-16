@@ -14,6 +14,16 @@ One browser tab can represent a team. Anyone using that workspace can switch bet
 
 The browser keeps the workspace in memory until you refresh. The local server keeps its workspace until it restarts. To clear the workspace for all members, open **Memory & settings** and select **Reset workspace**.
 
+## Choosing a time on `general-preview`
+
+Give your agent the equipment, duration and day. Leave the start time open and select **Find times**, or ask “Show me three time options for the scanner for one hour on Tuesday.” For an existing booking, open the member’s schedule and select **Find other times**. You can also ask for earlier or later options.
+
+Ask “Is the scanner free on Tuesday at 10 am for an hour?” to check team bookings and downtime without creating a draft. The agent checks up to one working day in half-hour steps. It shows up to three available times after checking personal availability, scheduled equipment use, downtime, prerequisites and deadlines. Suggestions stay private and leave the calendar open to other members.
+
+Select a time by clicking it or saying “the second one”, “the earliest”, or the listed start time. A selection updates the draft. **Confirm & coordinate** checks the chosen slot again and submits the request to the team scheduler. Review the resulting time in the calendar. If the slot is taken, ask for new options. **Discard** leaves the calendar unchanged.
+
+**Dictate** fills the message box for editing. In **Call** and **Gemini Live**, pause after a complete request or use **Send now**. The call waits on unfinished phrases such as “I need the scanner for…”. Selection by voice still requires on-screen confirmation.
+
 ## Appearance
 
 Choose **Appearance** in the sidebar. Select **System**, **Light** or **Dark**, then choose a font and accent. **Match member** follows the active member's color. Changes apply immediately. The browser remembers appearance preferences when local storage is available.
@@ -31,6 +41,19 @@ node server.cjs
 ```
 
 Keep the terminal open and visit `http://localhost:3000` on that computer.
+
+## Preparing a private review on Render
+
+[render.yaml](render.yaml) defines one Node web service on `general-preview` with automatic deploys off. Creating the service starts a deployment. Obtain approval before connecting the [Blueprint](https://render.com/docs/blueprint-spec) or calling a paid model.
+
+1. Run the offline checks below. When ready for a review, run `node review-invite.cjs 120` in a private interactive terminal. It generates a random invitation valid for 120 minutes from creation. For a five-day review window, use `node review-invite.cjs 7200`. The maximum lifetime is seven days.
+2. Configure `GEMINI_API_KEY`, `REVIEW_HASH` and `REVIEW_UNTIL` in Render. Use the generated hash and UTC expiry from the terminal. Keep the raw invitation private. For an existing service, update its environment manually. The gateway uses Render’s [RENDER_EXTERNAL_URL](https://render.com/docs/environment-variables) for the allowed HTTPS origin.
+3. Once deployed, check `/healthz` for `{"ok":true}` and `/api/state` for `"reviewAvailable":true`. These checks make no model requests. Append the private `#review=…` suffix to the service’s root URL. Share that link only with the reviewers. Keep the suffix, keys and review link out of Git and screenshots.
+4. In a fresh tab, verify that **Gemini · Review session** appears. The app removes the suffix from the address bar. Reopen the invitation after a refresh. Messages and equipment names may go to Google, and Live sends microphone audio. Use fictional data. Model usage is billed to the configured key.
+
+The service keeps each workspace in its browser tab. Access expires for new requests at `REVIEW_UNTIL`. A previously issued Live token or active call can outlast the invitation. Each server process allows 80 interpretation requests and 12 Live token requests, with 15 requests per minute and three concurrent requests across both routes. Restarts reset these counters. Set provider quotas separately. Rotate the invitation hash or remove the server key after review.
+
+Local API clients must send the current agent ID, proposal ID and a boolean `accept` to `/api/confirm`. Administrative actions that recalculate or replace schedules (outage, busy-period removal, profile import, renegotiation and reset) require `confirmed: true` after user approval.
 
 ## Architecture
 
@@ -50,4 +73,10 @@ node check-bookings.cjs
 node check-intake.cjs
 node check-voice.cjs
 node check-live-key.cjs
+node check-limits.cjs
+node check-options.cjs
+node check-live.cjs
+node check-cloud.cjs
 ```
+
+These checks run locally. The Live and review gateway checks simulate model responses. `tests/live-smoke.cjs` contacts Google and may incur charges. Run it only with approval.

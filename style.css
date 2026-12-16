@@ -107,7 +107,7 @@ h1 {font:400 clamp(33px,3.5vw,48px)/1.16 Georgia,'Times New Roman',serif;letter-
 .starters svg {width:16px;height:16px}
 #heroCard.compact {height:100%;min-height:min(420px,100%);justify-content:flex-start;padding:0 0 22px}
 .compact .starters {display:none}
-#chatFeed {flex:1;overflow:auto;padding:14px 10px 0 2px;font-size:16px;line-height:1.62;overflow-wrap:anywhere}
+#chatFeed {flex:1;overflow:auto;padding:14px 10px 18px 2px;font-size:16px;line-height:1.62;overflow-wrap:anywhere}
 .msg-user,.msg-agent {white-space:pre-wrap;margin-bottom:28px}
 .msg-user {margin-left:auto;width:fit-content;max-width:84%;padding:11px 17px;border-radius:19px 19px 5px 19px;background:var(--soft)}
 .msg-agent {display:flex;align-items:flex-start;gap:13px;white-space:normal}
@@ -116,6 +116,13 @@ h1 {font:400 clamp(33px,3.5vw,48px)/1.16 Georgia,'Times New Roman',serif;letter-
 #outageReceipt {white-space:pre-line;overflow-wrap:anywhere;color:var(--text)}
 .agent-body>div:first-child {white-space:pre-wrap}
 .agent-dot {margin-top:8px;width:11px;height:11px;flex:none;border-radius:50%;background:linear-gradient(135deg,#86e2fd,#5251ed)}
+.time-options {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 6px}
+.time-options button {display:flex;align-items:center;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--paper);color:var(--text);font-size:13px;font-variant-numeric:tabular-nums}
+.time-options button:hover {background:var(--soft)}
+.time-options span {border-radius:50%;background:var(--soft);width:22px;line-height:22px;font-weight:600}
+.time-options [aria-pressed=true] {border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,var(--paper))}
+.time-options [aria-pressed=true] span {background:var(--text);color:var(--paper)}
+.time-hint {color:var(--sub)}
 .confirm-inline {margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
 .confirm-inline button {font-size:13px}
 #voicePanel,#voiceNotice {margin:8px 0 14px;max-height:28vh;overflow:auto;text-align:center;font-size:14px;color:var(--sub)}
@@ -225,6 +232,7 @@ dialog select,dialog input:not([type=radio]),dialog textarea {display:block;widt
   .starters button {font-size:12px;padding:6px;gap:5px}
   .starters svg {width:14px}
   #chatFeed {font-size:15px}
+  .time-options button {width:100%;padding:7px 10px}
   .confirm-inline {gap:4px}
   .confirm-inline button {padding:8px;font-size:12px}
   dialog {padding:21px}

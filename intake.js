@@ -56,6 +56,53 @@ const LabIntake = (() => {
     return s ? title(s) : '';
   }
 
+  // Run before cloud normalization as well as local parsing. A model must
+  // never turn a refusal or an unresolved choice into a booking.
+  function availabilityQuestion(text) {
+    return text.match(/^(?:is|will)\s+(?:the\s+)?(.{1,60}?)\s+(?:be\s+)?(?:available|free)\s+(.+?)\s*[?.!]*$/i);
+  }
+
+  function schedulingGuard(text) {
+    if (/\b(?:do not|don['’]t|never|please avoid|no need to|not going to|don['’]t want to|do not want to)\s+(?:actually |please )?(?:book|reserve|schedule|cancel|move|change|repeat|reschedule|use)\b/i.test(text))
+      return 'I left the calendar and any open draft unchanged. What would you like to do instead?';
+    if (/\bor\b/i.test(text) && /\b(?:book|reserve|need|use|schedule|move)\b/i.test(text) &&
+        (windows(text).length > 1 || (text.match(/\b\d{1,2}(?::\d\d)?\s*(?:am|pm)\b/gi)||[]).length > 1))
+      return 'Which single day and start time should I use? You can also ask for time options on one day.';
+    if (/\b(?:book|reserve|need|use|grab|get|pencil me in|schedule|options|slots)\b/i.test(text) &&
+        /\b\d+\s*(?:minutes?|mins?)\b/i.test(text) && [...text.matchAll(/\b(\d+)\s*(?:minutes?|mins?)\b/gi)].some(m=>Number(m[1])%30!==0))
+      return 'How long should the session be? Please use 30-minute increments.';
+    return null;
+  }
+
+  function spokenRequest(raw) {
+    // Keep the final corrected day/time pair together. Correcting the day
+    // alone must not fabricate a second session.
+    const atTime = '(?:at\\s+)?(?:'+time+'|\\d{1,2}:\\d{2})';
+    const corrected = new RegExp('\\b'+day+'\\s+'+atTime+repair+'(?:on )?('+day+'\\s+'+atTime+')\\b','gi');
+    const hours = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
+    const spokenClock = new RegExp('(?<!:)\\b(half past )?('+hours.slice(1).join('|')+'|\\d{1,2})\\s+(?:in the (morning|afternoon)|(am|pm))\\b','gi');
+    return cleanSpeech(raw).replace(corrected,'$1')
+      .replace(spokenClock,(_,half,h,period,ap)=>{
+        const n=Number(h)||hours.indexOf(h.toLowerCase());
+        return n+(half?':30':'')+' '+(ap || (period.toLowerCase()==='morning'?'am':'pm'));
+      })
+      .replace(/^(?:hey |hi )?labpal[,!.\s]+(?=(?:can|could|would|please|show|give|book|i need)\b)/i,'')
+      .replace(/^(?:please )?(?:(?:can|could|may|would) (?:i|we) (?:get|grab|have|use|reserve|book)|(?:can|could|would) you (?:pencil me in for|book|reserve))\s+/i,'I need ')
+      .replace(/\bI (?:can['’]t|cannot) (?:make it|come|start) before\b/gi,'not before')
+      .replace(/\bnext (Monday|Tuesday|Wednesday|Thursday|Friday)\b(?! next week)/gi,'$1 next week')
+      .replace(/^(I need .+)\?$/i,'$1')
+      .replace(/^(I need [^,.!?]+?) from (\d{1,2})(?::(00|30))?\s*(am|pm)? to (\d{1,2})(?::(00|30))?\s*(am|pm)\b/i,
+        (original,lead,h1,m1,a1,h2,m2,a2)=>{
+          if (/\b(?:hours?|minutes?|busy|unavailable)\b/i.test(lead) || +h1>12 || +h2>12 || !+h1 || !+h2) return original;
+          const clock=(h,m,ap)=>Number(h)%12+Number(m||0)/60+(/^pm$/i.test(ap)?12:0);
+          const end=clock(h2,m2,a2);
+          const possible=(a1?[a1]:['am','pm']).map(ap=>clock(h1,m1,ap)).filter(start=>start>=8 && start<end);
+          if (possible.length!==1 || end>18) return original;
+          const start=possible[0],duration=end-start;
+          return lead+' for '+duration+' hour'+(duration===1?'':'s')+' at '+Math.floor(start)+':'+(m1||'00');
+        });
+  }
+
   function introduction(text) {
     const re = new RegExp('\\b' + intro + '\\s+(' + nameWord + ')(?:\\s+((?!(?:And|But|For|My|From|In|On|Then|Monday|Tuesday|Wednesday|Thursday|Friday)\\b)[A-Z][a-z]+))?(?=[\\s,.!?]|$)', 'gu');
     const normalized = text.replace(new RegExp('\\b' + intro + '\\b', 'gi'), m => m.toLowerCase());
@@ -341,6 +388,6 @@ const LabIntake = (() => {
     return clarify ? {intent:'chat', items:[], clarify, source:'local'} : null;
   }
 
-  return { normalizeAddress, isGreeting, localDate, resolveTomorrow, limits, cleanSpeech, introduction, recognize, schedule, windows, planningHelp, invalidResource, missingBooking };
+  return { spokenRequest, schedulingGuard, availabilityQuestion, normalizeAddress, isGreeting, localDate, resolveTomorrow, limits, cleanSpeech, introduction, recognize, schedule, windows, planningHelp, invalidResource, missingBooking };
 })();
 if (typeof module !== 'undefined') module.exports = LabIntake;

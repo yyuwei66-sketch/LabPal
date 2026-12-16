@@ -94,7 +94,80 @@ async function checkIncompleteBooking() {
   }
 }
 
+async function checkSpokenRequests() {
+  const phrases = [
+"Uh, my name is Sylvia, sorry I mean Sophia, and I need the scanner for two hours on Tuesday at 9 am.",
+"Could I get the scanner for an hour and a half on Thursday at half past two in the afternoon?",
+"I need the microscope on Friday at 2 pm for ninety minutes. The samples won't be ready until 1 pm. I need to be done by 4 pm.",
+"Can I grab the HPLC next Tuesday at ten in the morning for an hour?",
+"Book the scanner for 2 hours on Friday at 4 pm, actually 3 pm. Finish by 5 pm.",
+"Show me three time options for the printer for an hour on Friday. I can't start until 10 am and I need to be done by noon.",
+"Can you give me a couple of options for the microscope on Thursday for an hour?",
+"Don't book the scanner on Tuesday at 10 am for an hour.",
+"I'm Sophia. Can I use the scanner from 9 to 10 am on Tuesday?",
+"Is the HPLC free next Tuesday at 9 am for an hour?",
+"Could you pencil me in for the scanner on Tuesday at 9 am for 45 minutes?",
+"Can I book the microscope on Wednesday around two for an hour?",
+"I need the scanner on Tuesday at 9 am for 1 hour or maybe Wednesday at 2 pm instead.",
+"I want to book the scanner on Tuesday at 10 am, actually make that Thursday at 2 pm for 1 hour.",
+"Book the scanner on Tuesday at 10 am for one hour, but not before 11 am.",
+"Show me some options for the scanner for one hour on Tuesday after 1 pm.",
+"I need the scanner for 2 hours on Tuesday at 10 am. I can't make it before 11 am.",
+"Hey LabPal, my name is Sophia and I need the scanner for an hour on Tuesday at 2 pm.",
+"How about the day after tomorrow for an hour on the scanner?"
+];
+  async function exercise(index) {
+    const agent = createWorkspaceState().getAgent('agent_1');
+    const {consultation} = await agent.consult(phrases[index],{},[],m=>localParseUtterance(agent,m,{},[]));
+    assert.equal(agent.profile.tasks.length,0);
+    return {agent,...consultation};
+  }
+  for (const [i,device,day,from,hours] of [
+    [0,'Scanner',1,'09:00',2], [1,'Scanner',3,'14:30',1.5], [2,'Microscope',4,'14:00',1.5],
+    [3,'HPLC',6,'10:00',1], [4,'Scanner',4,'15:00',2], [8,'Scanner',1,'09:00',1],
+    [13,'Scanner',3,'14:00',1], [17,'Scanner',1,'14:00',1]
+  ]) {
+    const result = await exercise(i);
+    if ([0,8,17].includes(i)) assert.equal(result.agent.profile.name,'Sophia');
+    assert.equal(result.proposal.items.length,1);
+    const item = result.proposal.items[0];
+    assert.deepEqual([item.device,item.day,item.from,item.hours],[device,day,from,hours],phrases[i]);
+    if (i===2) assert.deepEqual([item.ready,item.by.time],[90,'16:00']);
+  }
+  for (const [i,slots] of [[5,[84,85,86]],[6,[60,69,78]],[15,[30,34,38]]]) {
+    const result = await exercise(i);
+    assert.deepEqual(result.proposal.choices.options,slots);
+    assert.equal(result.proposal.choices.selected,null);
+  }
+  for (const [i,pattern] of [[7,/unchanged/],[9,/Tue W2.*no booking/],[10,/30-minute/],[11,/what time/i],
+    [12,/single day/],[14,/limits/],[16,/limits/],[18,/weekdays/]]) {
+    const result = await exercise(i);
+    assert.equal(result.agent.pendingProposal,null,phrases[i]);
+    assert.match(result.reply,pattern);
+  }
+  const team = createWorkspaceState();
+  team.addMember('Pat');
+  const owner = team.getAgent('agent_1'), peer = team.getAgent('agent_2');
+  const draft = await owner.consult('I need the scanner on Tuesday at 10 am for 1 hour',{},[],m=>localParseUtterance(owner,m,{},[]));
+  const id = draft.consultation.proposal.id;
+  await owner.consult("Please don't book it",{},[],()=>assert.fail());
+  owner.checkDraft(id);
+  owner.confirmProposal();
+  team.recompute(owner.id);
+  team.addOutage({device:'Scanner',start:28,end:30},owner.id);
+  const slots = team.buildClientState(owner.id).negotiation.finalSlots;
+  for (const agent of [owner,peer]) {
+    for (const [time,expected] of [['10 am',/unavailable/],['12 pm',/unavailable/],['1 pm',/no booking/]]) {
+      const answer = await agent.consult('Is the scanner available on Tuesday at '+time+' for an hour?',slots,['Scanner'],()=>assert.fail());
+      assert.match(answer.consultation.reply,expected);
+      assert.equal(agent.pendingProposal,null);
+    }
+  }
+  console.log('PASS: 19 conversational cases, open draft preservation, shared availability and downtime');
+}
+
 async function check() {
+  await checkSpokenRequests();
   for (const phrase of ['Hi love pal','Hi, Love Pal!', 'Hey lap pal','Hello Lab Paul','HI LOVEPAL','Hi, LabPal', 'Hi lab-pal']) {
     const clean = intake.cleanSpeech(phrase);
     assert.ok(intake.isGreeting(clean), clean);
