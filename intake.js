@@ -19,12 +19,34 @@ const LabIntake = (() => {
   }
   const isGreeting = text => /^Hi LabPal[,.!?\s]*$/i.test(text);
 
+  // Spoken clock phrases become explicit times. Quarter hours stay explicit
+  // so the scheduling guard can ask for a half-hour start instead of rounding.
+  const clockNumber = '(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d{1,2})';
+  const clockValue = w => Number(w) || ['','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'].indexOf(w.toLowerCase());
+  const clockMeridian = h => h === 12 || (h >= 1 && h <= 5) ? 'pm' : 'am';
+  function spokenClockWords(s) {
+    const shown = (h, m, mer) => h + ':' + String(m).padStart(2, '0') + ' ' + mer;
+    return s
+      .replace(new RegExp('\\b(half past|quarter past|quarter to)\\s+(' + clockNumber + ')\\b(?!\\s+in the (?:morning|afternoon))(\\s*[ap]\\.?m\\.?(?![a-z]))?', 'gi'),
+        (_, kind, word, mer) => {
+          let h = clockValue(word), m = /half/i.test(kind) ? 30 : /past/i.test(kind) ? 15 : 45;
+          if (/to/i.test(kind)) h = h === 1 ? 12 : h - 1;
+          return mer ? h + ':' + String(m).padStart(2, '0') + mer : shown(h, m, clockMeridian(h));
+        })
+      .replace(new RegExp('\\b(' + clockNumber + ')\\s+(?:o[\'’]clock|sharp)\\b(\\s*[ap]\\.?m\\.?(?![a-z]))?', 'gi'),
+        (_, word, mer) => mer ? clockValue(word) + ':00' + mer : shown(clockValue(word), 0, clockMeridian(clockValue(word))))
+      .replace(new RegExp('\\b(at|from) (' + clockNumber + ') thirty\\b(?!\\s*(?:[ap]\\.?m|in the))', 'gi'),
+        (_, lead, word) => lead + ' ' + shown(clockValue(word), 30, clockMeridian(clockValue(word))));
+  }
+  const fullDay = {mon:'Monday', tue:'Tuesday', tues:'Tuesday', wed:'Wednesday', thu:'Thursday', thur:'Thursday', thurs:'Thursday', fri:'Friday'};
+  const spokenDays = s => s.replace(/\b(mon|tues?|wed|thu(?:rs?)?|fri)\b\.?(?=\s+(?:at|on|from|morning|afternoon|\d)|[\s,.!?]|$)/gi, (_, d) => fullDay[d.toLowerCase()]);
+
   function cleanSpeech(raw) {
     let s = String(raw).trim()
       .replace(/\b(?:um+|uh+|erm+)\b[ ,]*/gi, ' ')
       .replace(/\b(I (?:need|want|have)|my name is|I|the|and|on|to|for)(?:[\s,]+\1\b)+/gi, '$1')
       .replace(/^(?:hello|hi|hey|okay)(?:[ ,]+(?:okay|hey))?[ ,]+laptop[ ,]+(?=(?:I|we|let['’]s|can you|could you|what|how)\b)/i, 'Hello LabPal, ');
-    s = normalizeAddress(s)
+    s = spokenClockWords(spokenDays(normalizeAddress(s)))
       .replace(/\b(?:do the lap|in the lap)\b(?= (?:using|on|at|with|for))/gi, m => m.slice(0,-1) + 'b')
       .replace(/\blab(?:['’]?s)? (instrument|equipment)\b/gi, 'lab $1')
       .replace(/\b(?:I have to|I need to) do the lab using\b/gi, 'I need to use')

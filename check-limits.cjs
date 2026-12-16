@@ -178,6 +178,16 @@ function setup() {
   const protect = await waiting.consult('Can you find me an earlier slot?',locked.state().finalSlots,[],()=>assert.fail());
   assert.equal(protect.consultation.requiresConfirm,false);
   assert.equal(waiting.pendingProposal,guard);
+  for (const [phrase,from] of [['half past nine',23],['nine thirty',23],["9 o'clock",22],['9 sharp',22],['two thirty',33]]) {
+    const clock = setup();
+    const t = await clock.say(1,'I need the HPLC for an hour on Tuesday at ' + phrase);
+    assert.equal(t.preferred,from,phrase);
+  }
+  assert.equal((await setup().say(1,'I need the HPLC for 2 hrs on Tue at 1pm')).preferred,30);
+  for (const phrase of ['quarter to ten','quarter past nine']) {
+    const guard = setup();
+    assert.match(await guard.say(1,'I need the HPLC for an hour on Tuesday at ' + phrase,false),/hour or half hour.*haven.t rounded/i);
+  }
   const spoken = setup();
   const question = await spoken.say(1,"I need the scanner on Tuesday morning, but my samples won't be ready until ten. I also need to finish before lunch.",false);
   assert.match(question,/How long.*Tuesday.*10:00.*12:00/i);
