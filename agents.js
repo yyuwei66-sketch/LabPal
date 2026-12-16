@@ -112,7 +112,14 @@ const LabAgents = (() => {
       return canonicalizeDevice(candidate, sharedDevices);
     }
 
-    // 3. Recognize common scientific / engineering / compute nouns anywhere in clause
+    // 3. Bare labelled resources such as "Experiment1" or "HPLC-2" (not task IDs like W1)
+    const bare = raw.match(/(?:^|[\s,;])([A-Z][A-Za-z0-9_-]*\d[A-Za-z0-9_-]*)\b/);
+    if (bare && !/^(?:w|m)\d+(?:_\d+)?$/i.test(bare[1])) {
+      const candidate = bare[1].replace(/^(?:the|a|an|my|our)\s+/i, '').trim();
+      if (!intake.invalidResource(candidate) && !BAD_DEVICE_WORDS.test(candidate)) return canonicalizeDevice(candidate, sharedDevices);
+    }
+
+    // 4. Recognize common scientific / engineering / compute nouns anywhere in clause
     const generalEquip = raw.match(/\b(3D\s*printer|laser\s*cutter|CNC(?:\s*mill)?|GPU(?:\s*cluster|\s*node|\s*server)?|oscilloscope|wind\s*tunnel|confocal\s*microscope|electron\s*microscope|optical\s*microscope|microscope|PCR(?:\s*machine|\s*thermal\s*cycler)?|qPCR|centrifuge|autoclave|incubator|flow\s*cytometer|fume\s*hood|rotary\s*evaporator|rotavap|HPLC|GC-MS|LC-MS|UV-Vis(?:\s*spectrometer)?|FTIR|NMR|XRD|SEM|TEM|spectrometer|glovebox|cleanroom\s*bay)\b/i);
     if (generalEquip) {
       return canonicalizeDevice(generalEquip[1], sharedDevices);

@@ -246,14 +246,20 @@ function parseMultiClauseIntake(text, profile, sharedDevices = []) {
     }
 
     const durMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)/);
+    let wantedHours = durMatch ? Number(durMatch[1]) : null;
+    if (wantedHours === null && /\d\s*(?:am|pm)?\s*(?:to|until|[-–])\s*\d/i.test(cl)) {
+      const minutesOf = t => { const [h, m = '0'] = t.split(':'); return Number(h) * 60 + Number(m); };
+      const span = (minutesOf(hours.to) - minutesOf(hours.from)) / 60;
+      if (span > 0) wantedHours = span;
+    }
     if (dev) {
       if (!liveCatalog.includes(dev)) liveCatalog.push(dev);
       const dlMatch = lower.match(/\b(?:by|before|until|due|expires?|degrades?)\s+(?:on\s+)?(monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri)/);
       const dlDay = dlMatch ? detectDay(dlMatch[1] + (/next week|week\s*2/.test(lower) ? ' week 2' : '')) : null;
       const prefDay = days.find(d => d !== dlDay);
-      const missing = intake.missingBooking(cl, dev, durMatch, prefDay);
+      const missing = intake.missingBooking(cl, dev, wantedHours !== null, prefDay);
       if (missing) return missing;
-      const hrs = Number(durMatch[1]);
+      const hrs = wantedHours;
       const startFrom = /afternoon/.test(lower) ? '13:00' : (hours.from || '08:00');
       const title = inferTaskTitle(cl, dev);
       const hard = Boolean(dlDay !== null || /\b(must|urgent|hard|expire|degrade|deadline)\b/.test(lower));
@@ -414,7 +420,7 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
   }
 
   // 4. User asked to book hours without naming any equipment/resource -> ask clarification!
-  if (/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)|\b(book|schedule|reserve|need)\b/.test(lower) && !dev) {
+  if (/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)|\b(book|schedule|reserve|need|use|using)\b/.test(lower) && !dev) {
     return {
       intent: 'chat',
       items: [],

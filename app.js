@@ -205,14 +205,20 @@
         }
 
         const durMatch = l.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)/);
+        let wantedHours = durMatch ? Number(durMatch[1]) : null;
+        if (wantedHours === null && /\d\s*(?:am|pm)?\s*(?:to|until|[-–])\s*\d/i.test(cl)) {
+          const minutesOf = t => { const [h, m = '0'] = t.split(':'); return Number(h) * 60 + Number(m); };
+          const span = (minutesOf(hrsRange.to) - minutesOf(hrsRange.from)) / 60;
+          if (span > 0) wantedHours = span;
+        }
         if (dev) {
           if (!liveCat.includes(dev)) liveCat.push(dev);
           const dlMatch = l.match(/\b(?:by|before|until|due|expires?|degrades?)\s+(?:on\s+)?(monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri)/);
           const dlDay = dlMatch ? (detectDaysInClause(dlMatch[1] + (/next week|week\s*2/.test(l) ? ' week 2' : ''))[0] ?? null) : null;
           const prefDay = days.find(d => d !== dlDay);
-          const missing = LabIntake.missingBooking(cl, dev, durMatch, prefDay);
+          const missing = LabIntake.missingBooking(cl, dev, wantedHours !== null, prefDay);
           if (missing) return missing;
-          const hrs = Number(durMatch[1]);
+          const hrs = wantedHours;
           const purpose = cl.match(/\bfor\s+([a-zA-Z0-9][\w\s-]{2,24}?)(?=\s+(?:on|by|before|until|from|at|monday|tuesday|wednesday|thursday|friday|morning|afternoon)|$)/i);
           const title = (purpose && !/^\d/.test(purpose[1])) ? purpose[1].trim().replace(/^./, x => x.toUpperCase()) : `${dev} session`;
           const hard = Boolean(dlDay !== null || /\b(must|urgent|hard|expire|degrade|deadline)\b/.test(l));
@@ -283,7 +289,7 @@
         };
       }
 
-      if (/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)|\b(book|schedule|reserve|need)\b/.test(lower) && !dev) {
+      if (/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)|\b(book|schedule|reserve|need|use|using)\b/.test(lower) && !dev) {
         return {
           intent: 'chat', items: [], readback: '', confidence: 0.6,
           clarify: `Which shared instrument, workstation, or resource do you need${sharedDevices.length ? ` (registered so far: ${sharedDevices.join(', ')}, or name a new one)` : ''}, and for roughly how many hours?`
