@@ -11,12 +11,20 @@ const LabIntake = (() => {
   const intro = '(?:my name is|my name[’\\x27]s|call me)';
   const title = s => s[0].toUpperCase() + s.slice(1);
 
+  // Correct the assistant's name only when it is being addressed. Keep the
+  // original audio transcript intact for Restore and incremental captions.
+  function normalizeAddress(text) {
+    return text.replace(/^\s*(?:(?:hi|hello|hey|okay|ok|play)[\s,!.]+(?:(?:okay|hey)[\s,]+)?|(?=(?:lab|love)[ -]*pal(?:[,.!?]|$)))(?:(?:lab|lap|love|lov|lav)[ -]*(?:pal|paul|pall)|lepau)\b[\s,]*/i,
+      (match, offset, input) => /^[.!?]|^$/.test(input.slice(match.length)) ? 'Hi LabPal' : 'Hi LabPal, ');
+  }
+  const isGreeting = text => /^Hi LabPal[,.!?\s]*$/i.test(text);
+
   function cleanSpeech(raw) {
     let s = String(raw).trim()
       .replace(/\b(?:um+|uh+|erm+)\b[ ,]*/gi, ' ')
       .replace(/\b(I (?:need|want|have)|my name is|I|the|and|on|to|for)(?:[\s,]+\1\b)+/gi, '$1')
-      .replace(/^(?:hello|hi|hey|okay)(?:[ ,]+(?:okay|hey))?[ ,]+laptop[ ,]+(?=(?:I|we|let['’]s|can you|could you|what|how)\b)/i, 'Hello LabPal, ')
-      .replace(/^(?:hey|hi|hello|play)\s+(?:lab\s*pal|lepau|lab paul)\b[ ,]*/i, 'Hi LabPal, ')
+      .replace(/^(?:hello|hi|hey|okay)(?:[ ,]+(?:okay|hey))?[ ,]+laptop[ ,]+(?=(?:I|we|let['’]s|can you|could you|what|how)\b)/i, 'Hello LabPal, ');
+    s = normalizeAddress(s)
       .replace(/\b(?:do the lap|in the lap)\b(?= (?:using|on|at|with|for))/gi, m => m.slice(0,-1) + 'b')
       .replace(/\blab(?:['’]?s)? (instrument|equipment)\b/gi, 'lab $1')
       .replace(/\b(?:I have to|I need to) do the lab using\b/gi, 'I need to use')
@@ -159,7 +167,80 @@ const LabIntake = (() => {
     return parts.reverse().map(resourceName).find(Boolean) || '';
   }
 
-  function schedule(text, previous, catalog, canonicalize) {
+  function localDate(now = new Date()) {
+    return [now.getFullYear(), String(now.getMonth()+1).padStart(2,'0'), String(now.getDate()).padStart(2,'0')].join('-');
+  }
+
+  function resolveTomorrow(text, start, today = localDate()) {
+    if (!/\btomorrow\b/i.test(text)) return {text};
+    // Compare calendar dates, not elapsed local hours across a DST change.
+    const offset = (Date.parse(today) - Date.parse(start)) / 86400000 + 1;
+    if (/\b(?:next week|week [12]|day after tomorrow|Monday|Tuesday|Wednesday|Thursday|Friday)\b/i.test(text))
+      return {clarify:'Please use explicit weekdays and week numbers instead of mixing dates with tomorrow.'};
+    if (!Number.isInteger(offset) || offset < 0 || offset >= 12 || offset % 7 >= 5)
+      return {retryDay:true, clarify:'Tomorrow is outside the available weekdays. The calendar starts on ' + start + '. Which weekday in the two-week calendar should I use?'};
+    return {text:text.replace(/\btomorrow\b/gi, days[offset % 7]) + (offset >= 7 ? ' next week' : '')};
+  }
+
+  // Strip boundaries before finding preferred dates so they cannot create bookings.
+  function limits(raw, previous = {}, periods = []) {
+    const values = {...previous};
+    let text = raw, clarify;
+    const weekday = '(?:Monday|Tuesday|Wednesday|Thursday|Friday)';
+    const date = '((?:next week |next )?' + weekday + '(?: next week| week [12])?)';
+    const timeOfDay = '(morning|afternoon|noon|midday|\\d{1,2}:\\d\\d(?:\\s*[ap]m)?|\\d{1,2}\\s*[ap]m)';
+    const ready = "(?:(?:my |the |our )?(?:(?:samples?|specimens?|materials?|results?)\\s+)(?:(?:won['’]t|will not|will|is|are|isn['’]t|aren['’]t|can only|can|should|not|only|be|get)\\s+)*(?:ready|available|arrive|arrives)(?:\\s+(?:only|not|until|on|from|after|before|by))*|(?:I (?:can only start|can['’]t start until|cannot start until)|not before|no earlier than|earliest start(?: is)?|start no earlier than))";
+    const due = '(?:(?:I |it |the run )?(?:also )?(?:(?:must|has to|needs? to|have to) )?(?:be )?(?:finish(?:ed)?|end|done|complete|due) (?:by|before)|(?:hard )?deadline(?: is| of| on| by|:)?|by|before(?= (?:lunch|noon|12:00)))';
+    text = text.replace(/\b(by|before) lunch(?:time)?\b/gi,'$1 12:00')
+      .replace(/\b(until|ready at|before|by|after|from) (eight|nine|ten|eleven|twelve|[89]|1[012])\b(?![:.]\d|\s*(?:am|pm|hours?|minutes?))/gi,
+        (_,prefix,h) => prefix + ' ' + (Number(h) || 8 + ['eight','nine','ten','eleven','twelve'].indexOf(h.toLowerCase())) + ':00');
+    function take(kind, prefix) {
+      const p = new RegExp('\\b'+prefix+'\\s+(?:on )?(?:'+date+'(?:[, ]+(?:at |in the )?'+timeOfDay+')?|(?:at )?'+timeOfDay+'(?: on)? '+date+')\\b','gi');
+      text = text.replace(p,(phrase,firstDay,lastTime,firstTime,lastDay) => {
+        const dayText = firstDay || lastDay;
+        const d = days.findIndex(x => dayText.toLowerCase().includes(x.toLowerCase())) +
+          (/next|week 2/i.test(dayText) || (/\bnext week\b/i.test(raw) && !/week 1/i.test(dayText)) ? 5 : 0);
+        const part = (lastTime || firstTime || '').toLowerCase();
+        let h = kind === 'ready' ? 8 : 18;
+        if (part === 'morning') h = kind === 'ready' ? 8 : 12;
+        else if (part === 'afternoon') h = kind === 'ready' ? 13 : 18;
+        else if (part === 'noon' || part === 'midday') h = 12;
+        else if (part) {
+          const [,hour,min,ap] = part.match(/^(\d+)(?::(\d+))?\s*([ap]m)?/);
+          if (ap && (+hour > 12 || +hour < 1) || +min >= 60) clarify = 'Please check the time for this constraint.';
+          h = (ap ? +hour%12 + (ap === 'pm' ? 12 : 0) : +hour) + Number(min||0)/60;
+        }
+        if (h<8 || h>18 || !Number.isInteger(h*2)) clarify = 'Use half-hour boundaries from 08:00 to 18:00.';
+        const slot = d*20 + (h-8)*2;
+        if (values[kind] != null && values[kind] !== slot) clarify = 'Which single availability time and deadline should I use?';
+        values[kind] = slot;
+        return ' ';
+      });
+    }
+    take('ready',ready);
+    take('deadline',due);
+    // Bind a time-only boundary only to a single, unambiguous booking day.
+    const dates = windows(text);
+    const anchors = (dates.length ? dates : periods).filter(w => !w.excluded);
+    if (anchors.length === 1) {
+      for (const [kind,prefix] of [['ready',ready],['deadline',due]]) {
+        const implicit = new RegExp('\\b(' + prefix + ')\\s+(?:at )?' + timeOfDay + '\\b','gi');
+        text = text.replace(implicit, (_,lead,time) => lead + ' ' + label(anchors[0]) + ' at ' + time);
+        take(kind,prefix);
+      }
+    }
+    text = text.replace(/\b(?:after|depends on|following)\s+(?:task\s+)?(M\d+_\d+)\b/ig, (_,id)=>{
+      values.deps = [...new Set([...(values.deps || []),id.toUpperCase()])];
+      return ' ';
+    });
+    if (/\b(?:samples?|specimens?|materials?)\b[^.!?]{0,60}\b(?:ready|available|arrive)\b|\b(?:earliest start|not before|no earlier than|cannot start|can't start|depends on|after task)\b/i.test(text))
+      clarify = 'When can the run start? Please specify a weekday and time, or a prerequisite booking ID.';
+    if (/\b(?:deadline|(?:finish|done|complete|end) (?:by|before)|before 12:00)\b/i.test(text))
+      clarify = 'Which weekday and time is the deadline?';
+    return {values, text:text.replace(/\s+/g,' ').replace(/(?:[,.; ]|\band|\bbut)+$/gi,'').trim(),clarify};
+  }
+
+  function schedule(text, previous, catalog, canonicalize, bounds = {}) {
     const purpose = text.match(/\b(?:for|run|do|schedule|plan|start|conduct|perform)\s+(?:(?:the|my|our|an?)\s+)?([\w-]+(?: [\w-]+){0,5} experiment)\b/i)?.[1];
     const details = purpose ? text.replace(purpose, '').trim() : text;
     const week = /\b(?:this week|week 1)\b/i.test(text) ? '' :
@@ -182,7 +263,7 @@ const LabIntake = (() => {
     if (follow && !device && !hours.length && !periods.length && !timeHint && !purpose) return null;
     // Leave fully specified single requests to the standard parser, preserving
     // the user's exact wording for Edit and any additional constraints.
-    if (!follow && !purpose && periods.length === 1 && periods[0].description && device && hours.length && !generic && !/\bmy (?:schedule|timetable)\b/i.test(text)) return null;
+    if (!follow && !purpose && periods.length === 1 && periods[0].description && device && hours.length && !generic && !(Object.keys(bounds).length && /morning|afternoon/.test(periods[0].description)) && !/\bmy (?:schedule|timetable)\b/i.test(text)) return null;
     if (!follow && !purpose && !generic && !device && !hours.length && !periods.length) return null;
     if (new Set(hours).size > 1 || catalog.filter(d => text.toLowerCase().includes(d.toLowerCase())).length > 1) return null;
     if (follow && !periods.length) periods = previous.periods;
@@ -200,6 +281,17 @@ const LabIntake = (() => {
       hours: hours[0] ?? (follow ? previous.hours : null)
     };
     const wanted = plan.periods.filter(w => !w.excluded);
+    const window = wanted.length === 1 && wanted[0];
+    let timeRange = '';
+    if (window && /morning|afternoon/.test(window.description) && (bounds.ready != null || bounds.deadline != null)) {
+      const base = window.day * 20;
+      const start = Math.max(window.start, 8 + ((bounds.ready ?? 0) - base) / 2);
+      const end = Math.min(window.end, 8 + ((bounds.deadline ?? 200) - base) / 2);
+      if (start >= end) return {intent:'chat', items:[], source:'local', clarify:'That time window does not fit your limits. Please specify a different day or time.'};
+      const narrowed = {...window, start, end, description:' at ' + clock(start)};
+      wanted[0] = narrowed;
+      timeRange = ' on ' + label(window) + ' between ' + clock(start) + ' and ' + clock(end);
+    }
     const skip = plan.periods.filter(w => w.excluded).map(label);
     const avoid = skip.length ? ' Skip ' + skip.join(', ') + '.' : '';
     const clarify = (question, context = plan) => ({context, intent:'chat', items:[], clarify:question, source:'local'});
@@ -207,7 +299,7 @@ const LabIntake = (() => {
     if (skip.length && !wanted.length) return clarify('I’ll leave ' + skip.join(', ') + ' out. Which days work for you?', plan);
     if (wanted.length < 2) {
       if (!plan.device) return clarify('Which instrument or shared space do you need' + goal + '?');
-      if (plan.hours == null && !wanted[0]?.full && !/^all day$/i.test(hint)) return clarify('How long do you need the ' + plan.device + goal + '?');
+      if (plan.hours == null && !wanted[0]?.full && !/^all day$/i.test(hint)) return clarify('How long do you need the ' + plan.device + goal + timeRange + '?');
       if (!wanted.length) return clarify('Which day' + (hint ? '' : ' and time') + (week ? ' next week' : '') + ' would you prefer' + goal + '?');
     }
     const summary = 'Your preferred times' + (plan.device ? ' for ' + plan.device : '') + ' are ' + wanted.map(w => label(w) + w.description).join(', ') + '.' + avoid;
@@ -249,6 +341,6 @@ const LabIntake = (() => {
     return clarify ? {intent:'chat', items:[], clarify, source:'local'} : null;
   }
 
-  return { cleanSpeech, introduction, recognize, schedule, windows, planningHelp, invalidResource, missingBooking };
+  return { normalizeAddress, isGreeting, localDate, resolveTomorrow, limits, cleanSpeech, introduction, recognize, schedule, windows, planningHelp, invalidResource, missingBooking };
 })();
 if (typeof module !== 'undefined') module.exports = LabIntake;

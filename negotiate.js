@@ -20,7 +20,7 @@ const LabNegotiate = (() => {
     'reasonCode', 'movedTasks', 'outages'
   ]);
   const ALLOWED_REQ_KEYS = new Set([
-    'id', 'device', 'duration', 'attendance', 'deps', 'preferred', 'deadline', 'flexibility', 'hard'
+    'id', 'device', 'duration', 'attendance', 'deps', 'preferred', 'ready', 'deadline', 'flexibility', 'hard'
   ]);
 
   /* Strict schema validator: rejects any unknown or free-text field so private data cannot leak */
@@ -195,12 +195,12 @@ const LabNegotiate = (() => {
     for (let round = 1; round <= MAX_ROUNDS; round++) {
       const clashes = A.findClashes(packets, currentSlots);
       if (!clashes.length) break;
-      roundsUsed = round;
 
       // Resolve one clash at a time and re-check downstream effects cleanly
       const c = clashes.find(candidate => !escalated.some(blocked =>
         blocked.tasks[0] === candidate.tasks[0] && blocked.tasks[1] === candidate.tasks[1]));
       if (!c) break;
+      roundsUsed = round;
       const clashId = 'c-' + (clashCounter++);
       const [tX, tY] = c.tasks;
       const [idX, idY] = c.agents;
@@ -230,7 +230,7 @@ const LabNegotiate = (() => {
         emit(round, 'coordinator', 'professor', 'ESCALATE', {
           clash: clashId, device: c.device, tasks: [tX, tY], agents: [idX, idY]
         }, `Deadlock on ${c.device} (${tX} vs ${tY}) — flagged for manual review`);
-        escalated.push(c);
+        escalated.push({ ...c, clashId, round });
         continue;
       }
 
@@ -324,6 +324,7 @@ const LabNegotiate = (() => {
 
       clashScenes.push({
         id: clashId,
+        status: 'committed',
         round,
         device: c.device,
         overlapWindow: A.formatSlot(c.from, c.to - c.from),
@@ -360,7 +361,24 @@ const LabNegotiate = (() => {
       auditErrors = E.audit(sharedLab, currentSlots);
     }
     const remainingClashes = A.findClashes(packets, currentSlots);
+    // Only final overlaps need review. A round-limit case has no exchange to replay.
+    for (const c of remainingClashes) {
+      const blocked = escalated.find(e => c.tasks.every(task => e.tasks.includes(task)));
+      clashScenes.push({
+        id: blocked?.clashId ?? 'review-' + clashCounter++,
+        status: 'unresolved', round: blocked?.round ?? null,
+        reasonCode: blocked ? 'ESCALATED' : 'ROUND_LIMIT',
+        device: c.device, overlapWindow: A.formatSlot(c.from, c.to - c.from),
+        contenders: c.tasks.map((task, i) => ({
+          agent: c.agents[i], task, duration: reqLookup[task].duration,
+          beforeStart: currentSlots[task]
+        }))
+      });
+    }
     const missedDeadlines = A.deadlineMisses(packets, currentSlots);
+    const bookings = packets.flatMap(p => p.requests.filter(r => currentSlots[r.id] != null).map(r => ({
+      id:r.id, device:r.device, start:currentSlots[r.id], end:currentSlots[r.id] + r.duration
+    })));
 
     for (const ag of agents) {
       const personalSlots = Object.fromEntries(
@@ -373,7 +391,11 @@ const LabNegotiate = (() => {
       }, null);
 
       if (options.commitToAgents !== false) {
-        ag.recordOutcome(soloSlotsByAgent[ag.id], currentSlots, creditDelta[ag.id], taskNotes[ag.id], !!options.announceInChat, { remainingClashes, auditErrors, missedDeadlines });
+        const active = options.announceId === ag.id;
+        const message = ag.recordOutcome(soloSlotsByAgent[ag.id], currentSlots, creditDelta[ag.id], taskNotes[ag.id],
+          active || !!options.announceInChat, { remainingClashes, auditErrors, missedDeadlines, clashScenes, bookings,
+            outages, newOutages:options.newOutages, notifyChanges:!!options.announceId });
+        if (active) options.onReceipt?.(message);
       }
     }
 

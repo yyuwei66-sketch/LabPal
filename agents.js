@@ -179,7 +179,7 @@ const LabAgents = (() => {
       windows: freeWindows(profile),
       requests: profile.tasks.map(t => ({
         id: t.id, device: t.device, duration: t.duration, attendance: t.attendance,
-        deps: [...t.deps], preferred: t.preferred, deadline: t.deadline,
+        deps: [...t.deps], preferred: t.preferred, ready: t.ready, deadline: t.deadline,
         flexibility: t.flexibility, hard: !!t.hard
       })),
       credits: profile.credits
@@ -213,7 +213,7 @@ const LabAgents = (() => {
       tasks: packets.flatMap(p => p.requests.map(r => ({
         id: r.id, sample: p.agent, title: r.id, device: r.device, person: p.agent,
         duration: r.duration, attendance: r.attendance, deps: r.deps,
-        deadline: r.hard ? r.deadline : undefined
+        ready: r.ready, deadline: r.hard ? r.deadline : undefined
       })))
     };
   }
@@ -273,6 +273,17 @@ const LabAgents = (() => {
   }
 
   /* ---------- Unified Personal Agent Class ---------- */
+  // Match only contextual questions and relative moves, not new booking requests.
+  function followUpIntent(text) {
+    const q = text.toLowerCase().trim().replace(/[.?!]+$/, '').replace(/\s+/g,' ');
+    if (/^(?:what(?:'s|’s| has)? changed(?: while i was away| since i left| in my schedule)?|any (?:updates|changes)(?: to my schedule)?|catch me up)$/.test(q)) return 'recap';
+    if (/^(?:why|(?:can you )?explain why)\b/.test(q) && /\b(?:mov(?:e|ed)|rescheduled?|shift(?:ed)?|changed?)\b/.test(q)) return 'why';
+    if (/^(?:that(?:'s|’s| is) too early[.,]? )?(?:i (?:can only|can) (?:come|start|make it) |only |how about |what about )?after lunch(?: instead)?$/.test(q)) return 'lunch';
+    if (/\b(?:not|don't|never|cancel|before|after|tomorrow|at|by|hours?|minutes?|monday|tuesday|wednesday|thursday|friday)\b/.test(q)) return null;
+    if (/^(?:(?:can|could|would) you |please |is there )?(?:find |get |move |make |try |suggest )?(?:me |it |my booking |my appointment |(?:m\d+_|[a-z])\d+ )?(?:an? |something |any |a bit )?(?:earlier|later)(?: (?:slot|time|one))?(?: for (?:my |the )?[\w -]+)?(?: please)?$/.test(q)) return /\bearlier\b/.test(q) ? 'earlier' : 'later';
+    return null;
+  }
+
   class AuraAgent {
     constructor(profile) {
       this.profile = clone(profile);
@@ -305,6 +316,7 @@ const LabAgents = (() => {
       return {
         profile: clone(this.profile),
         state: this.state,
+        awaitingDetails: !!this.scheduleContext,
         pendingProposal: clone(this.pendingProposal),
         explanations: clone(this.explanations)
       };
@@ -316,21 +328,109 @@ const LabAgents = (() => {
       return pkt;
     }
 
+    _moveFits(t, next, slots, lab) {
+      if (!t || !Number.isInteger(next) || (t.deadline != null && next + t.duration > t.deadline)) return false;
+      const errors = E.audit(lab,{...slots,[t.id]:next});
+      return !errors.some(e => e.startsWith(t.id + ' ') || e.startsWith(t.id + ':') ||
+        this.profile.tasks.some(other => other.deps.includes(t.id) && e === other.id + ': prerequisite unfinished'));
+    }
+
+    _followUp(intent, text, slots) {
+      const reply = readback => ({intent:'ask',source:'local',items:[],readback});
+      const tasks = this.profile.tasks;
+      if (intent === 'recap') {
+        const report = this.profile.chat.findLast(m => m.kind === 'report' && !/^Your (?:booking )?times are unchanged/.test(m.text));
+        return reply(report ? 'Your latest schedule update:\n' + report.text : 'No schedule updates yet.');
+      }
+      if (!tasks.length) return reply('You have no confirmed bookings yet.');
+      const draft = this.pendingProposal;
+      const prior = draft?.items.length === 1 && draft.items[0].relativeMove ? draft.items[0] : null;
+      const ids = text.toLowerCase().match(/\b(?:m\d+_|[a-z])\d+\b/g) || [];
+      const resource = text.toLowerCase().match(/\bfor (?:my |the )?(.+?)(?: please)?[.!?]*$/)?.[1];
+      const named = tasks.filter(t => resource ? t.device.toLowerCase() === resource : text.toLowerCase().includes(t.device.toLowerCase()));
+      const focus = prior?.task || this.followUpTask;
+      const choices = ids.length ? tasks.filter(t => ids.includes(t.id.toLowerCase()))
+        : resource || named.length ? named : focus ? tasks.filter(t => t.id === focus) : tasks;
+      if (choices.length !== 1 || ids.length > 1) {
+        this.chooseFor = intent;
+        return reply('Which booking? Reply with one ID:\n' + tasks.map(t => t.id + ' · ' + t.device + ' · ' + formatSlot(slots[t.id],t.duration)).join('\n'));
+      }
+      const t = choices[0], start = slots[t.id], label = t.device + ' (' + t.id + ')';
+      this.chooseFor = null;
+      this.followUpTask = t.id;
+      if (intent === 'why') {
+        const row = this.lastPlan?.get(t.id);
+        return reply(label + ': ' + (row?.issue ? formatSlot(start,t.duration) + '. ' + row.issue
+          : row?.movement || (formatSlot(start,t.duration) + '. I have no recorded move for this booking.')));
+      }
+      if ((draft && (!prior || prior.task !== t.id)) || this.scheduleContext?.prompt)
+        return reply('Please finish your current request first. I kept it unchanged.');
+      if (start == null) return reply(label + ' is unscheduled. Please specify a new day and time.');
+      const day = Math.floor(start / E.perDay), base = day * E.perDay;
+      const anchor = prior ? prior.day * E.perDay + parseHalfHour(prior.from) : start;
+      if (prior && prior.original !== start) return reply('Your booking changed. Discard the old draft and ask again.');
+      const lunch = intent === 'lunch' || prior?.afterLunch;
+      const earliest = Math.max(base, t.ready ?? 0, lunch ? base + 10 : 0);
+      const end = Math.min(base + E.perDay, t.deadline ?? E.horizon);
+      const lab = labFromPackets([this.sharePacket()], upcomingMondayIso(), this.occupied || []);
+      const direction = intent === 'earlier' ? -1 : 1;
+      let next = intent === 'lunch' ? earliest : anchor + direction;
+      for (; next >= earliest && next + t.duration <= end; next += direction) {
+        if (next === start && intent !== 'lunch') continue;
+        if (!this._moveFits(t,next,slots,lab)) continue;
+        const item = {kind:'object',task:t.id,day,from:E.at(next-base),relativeMove:true,original:start,afterLunch:!!lunch};
+        const bounds = lunch ? ' Earliest start: ' + formatSlot(earliest) + ' (after lunch).' : '';
+        return {intent:'object',items:[item],source:'local',readback:'Draft: ' + label + ' · ' + formatSlot(start,t.duration) +
+          ' → ' + formatSlot(next,t.duration) + '.' + bounds + ' Confirm to coordinate?'};
+      }
+      return reply('No ' + (intent === 'lunch' ? 'after-lunch' : intent) + ' slot fits on ' + DAY_NAMES[day] +
+        ' within your limits and current availability.' + (draft ? ' Your previous draft is still open.' : '') + ' Your calendar is unchanged.');
+    }
+
     // Handle the same conversational turn in the static app and Node server.
     // Introductions belong to this member. Only confirmed drafts change bookings.
-    async consult(text, slots, catalog, parse, revisionOf, continuationOf) {
+    async consult(text, slots, catalog, parse, revisionOf, continuationOf, labStart = upcomingMondayIso(), today) {
+      text = intake.normalizeAddress(text);
+      if (!revisionOf && intake.isGreeting(text)) {
+        const next = this.scheduleContext?.prompt || (this.pendingProposal
+          ? 'Your draft is still ready to review.' : 'What would you like to schedule?');
+        const greeting = {intent:'chat', items:[], source:'local', readback:"Hi! I'm LabPal. " + next};
+        return {consultation:this.receiveConsultation(greeting, text, null, continuationOf), parsedSource:'local'};
+      }
+      const follow = followUpIntent(text) || (this.chooseFor && /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(text.trim()) && this.chooseFor);
+      if (follow) {
+        if (revisionOf || continuationOf) this.checkDraft(revisionOf || continuationOf);
+        const parsed = this._followUp(follow,text,slots);
+        // A correction replaces only a relative move for the same booking.
+        return {consultation:this.receiveConsultation(parsed,text,revisionOf || continuationOf), parsedSource:'local'};
+      }
+      this.chooseFor = null;
+      this.followUpTask = null;
       const intro = !revisionOf && intake.introduction(text);
       const simple = intro && (!intro.rest || /^(?:I|my|what|when|can|could|show|tell|please|how|book|schedule|need|here|let|want|Monday|Tuesday|Wednesday|Thursday|Friday)\b/i.test(intro.rest));
       const body = simple ? intro.rest : text;
-      const normalized = normalizeIntake(body);
+      let previous = revisionOf ? null : this.scheduleContext;
+      let requestText = normalizeIntake(intake.cleanSpeech(body));
+      const dayReply = previous?.retryDay && requestText.match(/^(?:on )?(Monday|Tuesday|Wednesday|Thursday|Friday)( next week)?[.!]?$/i);
+      if (dayReply) requestText = previous.retryDay.replace(/\btomorrow\b/gi, dayReply[1]) + (dayReply[2] || '');
+      const relative = intake.resolveTomorrow(requestText, labStart, today);
+      const normalized = relative.text ?? requestText;
+      if (previous?.limits && /\b(?:book|reserve|use|need) (?:the |a |an )?[a-z]/i.test(normalized) && intake.windows(normalized).length)
+        previous = null;
       const first = memberLabel(simple ? intro.name : this.profile.name);
-      const previous = revisionOf ? null : this.scheduleContext;
+      const booking = previous || /\b(book|reserve|need|using|use|hours?|hrs?|planning|experiment)\b/i.test(normalized);
+      const edit = /\b(move|cancel|repeat|reschedule|change|delete)\b/i.test(normalized);
+      const constraints = booking && !edit && !relative.clarify ? intake.limits(normalized, previous?.limits, previous?.periods) : {text:normalized,values:{}};
+      const core = constraints.text;
       let parsed;
-      if (simple && !body) {
+      if (relative.clarify) parsed = {clarify:relative.clarify,
+        context:relative.retryDay && booking && !edit ? {periods:[], retryDay:requestText} : null};
+      else if (constraints.clarify) parsed = {clarify:constraints.clarify};
+      else if (simple && !body) {
         parsed = { intent:'chat', items:[], readback:'I’ll call you ' + intro.name + '. ' +
           (previous?.prompt || (this.pendingProposal ? 'Your draft is still ready to review.' : 'What would you like to schedule?')) };
       } else {
-        parsed = intake.planningHelp(normalized) || intake.schedule(normalized, previous, catalog, canonicalizeDevice);
+        parsed = intake.planningHelp(core) || intake.schedule(core, previous, catalog, canonicalizeDevice, constraints.values);
         if (!parsed && /\b(?:my schedule|my timetable)\b/i.test(body) &&
             !/\b(?:need|use|using|book|reserve|busy|meeting|class|cancel|move|repeat|why|change|deadline|add|block|reschedule|remove|delete)\b/i.test(body)) {
           const requested = intake.windows(normalized);
@@ -345,11 +445,58 @@ const LabAgents = (() => {
         }
         if (!parsed) {
           const request = /\b(?:I (?:need|have|want to (?:use|book))|book|reserve|busy|unavailable)\b/i.test(body)
-            ? body.replace(/\bmy (?:schedule|timetable)\b/gi, 'my plan') : body;
+            ? core.replace(/\bmy (?:schedule|timetable)\b/gi, 'my plan') : core;
           parsed = await parse(request);
         }
       }
       if (revisionOf || continuationOf) this.checkDraft(revisionOf || continuationOf);
+      if (Object.keys(constraints.values).length) {
+        if (parsed.context) parsed.context.limits = constraints.values;
+        const requests = parsed.items?.filter(item => item.kind === 'add_task') || [];
+        if (!parsed.clarify && requests.length !== 1) {
+          parsed = {clarify:'Please specify one booking with its equipment, start, duration and time limits.'};
+        } else if (requests.length === 1) {
+          const item = requests[0];
+          const {ready,deadline,deps} = constraints.values;
+          const notes = [];
+          if (ready != null) {
+            item.ready = ready;
+            notes.push('earliest start ' + formatSlot(ready));
+          }
+          if (deadline != null) {
+            item.by = {day:Math.floor((deadline-1)/20),time:E.at((deadline-1)%20+1)};
+            item.hard = true;
+            notes.push('finish by ' + DAY_NAMES[item.by.day] + ' ' + item.by.time);
+          }
+          if (deps?.length) {item.deps = deps;notes.push('after ' + deps.join(', '));}
+          const desc = notes.join(' · ');
+          parsed.readback = (parsed.readback || 'Review request.').replace(/\s*Confirm.*$/i,'') + ' Required: ' + desc + '. Confirm to apply?';
+          if (previous?.limits) {
+            const phrases = [];
+            const days = ['Monday','Tuesday','Wednesday','Thursday','Friday'];
+            const stamp = (d,t) => days[d%5] + (d>=5?' next week':'') + ' at ' + t;
+            if (ready != null) phrases.push('Samples ready '+stamp(Math.floor(ready/20),E.at(ready%20)));
+            if (deadline != null) phrases.push('Finish by '+stamp(item.by.day,item.by.time));
+            if (deps) phrases.push(...deps.map(id=>'After '+id));
+            parsed.requestText = [parsed.requestText || core,...phrases].join('. ');
+          } else parsed.requestText = dayReply || /\btomorrow\b/i.test(body) ? normalized : text;
+          // A preferred start can move during negotiation, but never ask the
+          // member to confirm a time that already violates their own limits.
+          const start = item.day * E.perDay + parseHalfHour(item.from);
+          const tooEarly = ready != null && start < ready;
+          const tooLate = deadline != null && start + item.hours * 2 > deadline;
+          if (tooEarly || tooLate) {
+            const day = ['Monday','Tuesday','Wednesday','Thursday','Friday'][item.day % 5] + (item.day >= 5 ? ' next week' : '');
+            const fits = Array.from({length:E.days}, (_,d) => d * E.perDay).some(s =>
+              Math.max(s, ready ?? 0) + item.hours * 2 <= Math.min(s + E.perDay, deadline ?? E.horizon));
+            parsed = fits ? {
+              clarify:'That time conflicts with your limits: ' + desc + '. What start time would work for ' + item.device + '?',
+              context:{periods:intake.windows(day), week:item.day >= 5 ? 'next week' : '',
+                device:item.device, hours:item.hours, limits:constraints.values}
+            } : {clarify:'This session cannot fit within those limits. Please revise the duration or time limits.'};
+          }
+        }
+      }
       const prompt = parsed.clarify;
       if (!/^Member \d+$/i.test(first) && ((simple && body) || parsed.context !== undefined || parsed.requestText)) {
         const field = parsed.clarify ? 'clarify' : 'readback';
@@ -385,12 +532,24 @@ const LabAgents = (() => {
       const intent = parsed.intent || 'chat';
       const items = Array.isArray(parsed.items) ? parsed.items : [];
       if (items.some(item => !item || typeof item.kind !== 'string')) throw Error('Incomplete draft. Please try again.');
+      const boundary = item => item.by && item.by.day*20 + parseHalfHour(item.by.time);
+      const invalidLimits = items.some(item => item.kind === 'add_task' && (
+        (item.ready != null && (!Number.isInteger(item.ready) || item.ready < 0 || item.ready >= E.horizon)) ||
+        (item.by && (!Number.isInteger(item.by.day) || item.by.day < 0 || item.by.day >= E.days || !/^(?:0[89]|1[0-7]):(?:00|30)$|^18:00$/.test(item.by.time))) ||
+        (item.deps && (!Array.isArray(item.deps) || item.deps.some(id => !this.profile.tasks.some(t=>t.id===id)))) ||
+        (item.by && item.hard && !Array.from({length:E.days},(_,d) => d*20).some(s =>
+          Math.max(s,item.ready||0) + item.hours*2 <= Math.min(s+20,boundary(item))))
+      ));
       const invalidTime = items.some(item => item.kind === 'add_task' && item.hours != null &&
         (!Number.isInteger(item.hours * 2) || item.hours < 0.5 || item.hours > 10));
       const invalidRange = items.some(item => ['outage', 'unavailable'].includes(item.kind) &&
         parseHalfHour(item.to ?? item.end, item.kind === 'outage' ? 20 : 8) <= parseHalfHour(item.from ?? item.start, 0));
       const changes = items.filter(item => ['cancel', 'object', 'repeat', 'deadline'].includes(item.kind));
-      if (changes.some(item => !this._findTargetTask(item))) {
+      if (invalidLimits) {
+        parsed = {clarify:'I cannot fit this run within those limits. Check the prerequisite ID, earliest start, duration and deadline.'};
+      } else if (changes.some(item => item.kind === 'cancel' && this.profile.tasks.some(t => t.deps.includes(this._findTargetTask(item)?.id)))) {
+        parsed = {clarify:'Another booking depends on this step. Cancel the dependent booking first.'};
+      } else if (changes.some(item => !this._findTargetTask(item))) {
         parsed = { clarify: 'Specify one existing task ID from your schedule.' };
       } else if (invalidRange) {
         parsed = { clarify: 'End time must be after the start time.' };
@@ -459,6 +618,15 @@ const LabAgents = (() => {
       if (!this.pendingProposal) {
         return { applied: [], state: this.state, outageRequests: [], discoveredDevices: [], labName: '' };
       }
+      // Another member or an outage may have changed the calendar since readback.
+      const move = this.pendingProposal.items.find(i => i.relativeMove);
+      if (move) {
+        const slots = Object.fromEntries([...this.lastPlan].map(([id,row]) => [id,row.slot]));
+        const lab = labFromPackets([this.sharePacket()], upcomingMondayIso(), this.occupied);
+        const next = move.day * E.perDay + parseHalfHour(move.from);
+        if (slots[move.task] !== move.original || !this._moveFits(this._findTargetTask(move),next,slots,lab))
+          throw Error('The calendar changed. Discard this draft and ask for a new time.');
+      }
       const applied = [];
       const outageRequests = [];
       const discoveredDevices = [];
@@ -477,7 +645,7 @@ const LabAgents = (() => {
         if (res.summary) applied.push(res.summary);
         if (res.outage) outageRequests.push(res.outage);
       }
-      if (!this.profile.tasks.length) {
+      if (!this.profile.tasks.length && !outageRequests.length) {
         this.profile.chat.push({ role: 'agent', text: applied.join(' ') || 'No changes applied.', ts: Date.now(), kind: 'report' });
       }
       this.pendingProposal = null;
@@ -567,6 +735,10 @@ const LabAgents = (() => {
         if (!t) return { summary: 'No matching task found to reschedule' };
         const prefStart = parseHalfHour(item.from ?? '13:00', 10);
         t.preferred = day * 20 + Math.min(20 - t.duration, prefStart);
+        if (item.relativeMove) {
+          if (item.afterLunch) t.ready = Math.max(t.ready ?? 0, day * E.perDay + 10);
+          this.confirmedMove = {task:t.id, afterLunch:item.afterLunch};
+        }
         t.flexibility = Math.max(0.15, (t.flexibility ?? 0.5) - 0.25);
         return { summary: `Requested moving ${t.id} (${t.title}) toward ${formatSlot(t.preferred, t.duration)}` };
       }
@@ -601,6 +773,7 @@ const LabAgents = (() => {
           duration,
           attendance: item.attendance === 'edges' || base?.attendance === 'edges' ? 'edges' : 'full',
           deps: base ? [base.id] : autoChainDeps,
+          ready: item.ready ?? base?.ready,
           preferred: prefSlot,
           flexibility: item.hard ? 0.25 : 0.55,
           hard: !!item.hard
@@ -693,6 +866,7 @@ const LabAgents = (() => {
 
       for (let s = 0; s <= E.horizon - target.duration; s++) {
         if ((s % E.perDay) + target.duration > E.perDay) continue;
+        if (s < (target.ready || 0)) continue;
         if (target.hard && target.deadline !== undefined && s + target.duration > target.deadline) continue;
         if (blockedOutages.some(o => o.device === target.device && s < o.end && o.start < s + target.duration)) continue;
 
@@ -735,43 +909,78 @@ const LabAgents = (() => {
     recordOutcome(soloSlots, finalSlots, creditDelta, taskNotes = {}, announceInChat = false, result = {}) {
       this.profile.credits = this.baseCredits + creditDelta;
       this.explanations = {};
-      const movedLines = [];
-
+      // Compare with this member's last published plan, never another agent's draft.
+      const previous = this.lastPlan || new Map();
+      const current = new Map();
+      const lines = [];
+      const own = new Set(this.profile.tasks.map(t => t.id));
+      this.occupied = [...(result.outages || []), ...(result.bookings || []).filter(b => !own.has(b.id))];
+      const newOutages = result.newOutages || [];
+      const overlaps = (o, device, slot, duration) => slot != null && o.device === device && slot < o.end && slot + duration > o.start;
       for (const t of this.profile.tasks) {
-        const before = soloSlots[t.id];
-        const after = finalSlots[t.id];
-        if (after === undefined) {
-          this.explanations[t.id] = 'Could not fit within available windows and deadlines — review required.';
-        } else if (before !== after) {
-          const note = taskNotes[t.id] || 'Shifted during coordination.';
-          this.explanations[t.id] = note;
-          movedLines.push(`${t.title} moved to ${formatSlot(after, t.duration)} (${note})`);
-        } else {
-          this.explanations[t.id] = taskNotes[t.id] || (after === t.preferred ? 'Scheduled at your preferred time.' : 'Scheduled in an available time slot.');
-        }
+        const old = previous.get(t.id);
+        const slot = finalSlots[t.id];
+        const when = formatSlot(slot, t.duration);
+        const clash = result.remainingClashes?.find(c => c.tasks.includes(t.id));
+        const invalid = result.auditErrors?.some(e => e.startsWith(t.id + ':') || e.startsWith(t.id + ' '));
+        const issue = slot == null ? 'I couldn’t find a slot. Review your timing limits.'
+          : clash ? 'This time still overlaps another booking. Review the conflict before using this slot.'
+          : result.missedDeadlines?.includes(t.id) ? 'This time misses your deadline. Please review it.'
+          : invalid ? 'A scheduling rule is not satisfied. Please review this time.' : '';
+        current.set(t.id, {slot, duration:t.duration, device:t.device, issue});
+        const changed = !old || old.slot !== slot || old.duration !== t.duration || old.device !== t.device || old.issue !== issue;
+        const blocked = old && newOutages.find(o => overlaps(o, old.device, old.slot, old.duration));
+        const scene = result.clashScenes?.findLast(sc => sc.yieldTask === t.id && sc.contenders.some(c => c.task === t.id && c.afterStart === slot));
+        const peer = scene?.contenders.find(c => c.task === scene.winTask)?.name;
+        const occupied = old && old.slot !== slot && result.bookings?.some(b =>
+          b.id !== t.id && overlaps(b,old.device,old.slot,old.duration));
+        const requested = this.confirmedMove?.task === t.id && slot === t.preferred;
+        const reason = blocked ? 'Your previous slot overlaps reported downtime.'
+          : requested ? (this.confirmedMove.afterLunch ? 'You confirmed an after-lunch start, no earlier than ' + formatSlot(t.ready) + '.'
+            : 'You confirmed this new time.')
+          : occupied && old.slot !== t.preferred ? 'Another booking now overlaps your previous time.'
+          : scene && peer ? 'I coordinated with ' + peer + '’s agent to avoid a scheduling conflict.'
+          : occupied ? 'Another booking now overlaps your previous time.'
+          : result.outages?.some(o => overlaps(o,t.device,t.preferred,t.duration)) ? 'Equipment downtime overlaps your preferred time.'
+          : taskNotes[t.id]?.startsWith('Won contested') ? 'Your agent kept this time during negotiation.'
+          : taskNotes[t.id] || (slot === t.preferred ? 'Scheduled at your preferred time.' : 'Scheduled in an available time slot.');
+        this.explanations[t.id] = issue || reason;
+        const row = current.get(t.id);
+        const before = old ? old.slot : t.preferred;
+        row.movement = before != null && slot != null && before !== slot
+          ? (old ? 'Moved from ' : 'Requested ') + formatSlot(before,old?.duration ?? t.duration) + ' → ' + when + '. ' + reason
+          : old && old.slot === slot ? old.movement : null;
+        if (!changed || (!announceInChat && !(old && result.notifyChanges))) continue;
+        const from = old ? old.slot : t.preferred;
+        let detail;
+        if (slot == null) detail = old?.slot != null ? 'No longer scheduled at ' + formatSlot(old.slot,old.duration) + '.' : 'Unscheduled.';
+        else if (old && (old.duration !== t.duration || old.device !== t.device)) detail = 'Updated from ' + old.device + ' ' + formatSlot(old.slot,old.duration) + ' to ' + when + '.';
+        else if (from != null && from !== slot) detail = (old ? 'Moved from ' : 'Requested ') + formatSlot(from,old?.duration ?? t.duration) + (old ? ' to ' : '; now ') + when + '.';
+        else if (old && old.slot == null) detail = 'Now scheduled for ' + when + '.';
+        else detail = when + '.';
+        if (old?.issue && !issue) detail += ' The scheduling issue is resolved.';
+        const explanation = blocked || occupied || (!issue && (scene || taskNotes[t.id] || from !== slot)) ? reason : '';
+        lines.push([t.device + ':',detail,explanation,issue].filter(Boolean).join(' '));
       }
-
+      if (lines.length || announceInChat) this.followUpTask = null;
+      this.confirmedMove = null;
+      this.lastPlan = current;
       this.state = this.pendingProposal ? 'ReadBack' : 'Idle';
-      if (announceInChat && this.profile.tasks.length) {
-        const creditText = creditDelta > 0 ? `You earned +${creditDelta} fairness credit${creditDelta > 1 ? 's' : ''}.`
-          : creditDelta < 0 ? `Spent ${Math.abs(creditDelta)} fairness credit${Math.abs(creditDelta) > 1 ? 's' : ''} to lock priority slots.`
-          : 'Your credit balance stayed neutral.';
-        const count = this.profile.tasks.filter(t => finalSlots[t.id] !== undefined).length;
-        const issues = scheduleIssues(result);
-        const summary = [
-          count + ' of ' + this.profile.tasks.length + ' steps placed.',
-          ...this.profile.tasks.filter(t => finalSlots[t.id] !== undefined)
-            .sort((a,b) => finalSlots[a.id] - finalSlots[b.id])
-            .map(t => t.device + ' ' + formatSlot(finalSlots[t.id], t.duration) + '.'),
-          ...movedLines,
-          count < this.profile.tasks.length ? 'Review unscheduled steps.' : '',
-          issues ? 'Needs review: ' + issues + '.' : '',
-          creditText
-        ].filter(Boolean).join(' ');
-        this.profile.chat.push({ role: 'agent', text: summary, ts: Date.now(), kind: 'report' });
-        return summary;
+      if (announceInChat && current.size) {
+        for (const [id, old] of previous) if (!current.has(id)) lines.push('Removed ' + old.device + ' (' + id + ') from your schedule.');
       }
-      return '';
+      if (newOutages.length && (lines.length || announceInChat)) {
+        if (!lines.length) lines.push('Your bookings are unchanged.');
+        lines.unshift('Downtime reported: ' + newOutages.map(o => o.device + ' ' + formatSlot(o.start,o.end-o.start)).join('; ') + '.');
+      }
+      if (!lines.length && announceInChat && current.size) {
+        const review = [...current.values()].some(row => row.issue);
+        lines.push(review ? 'Your times are unchanged. Some bookings still need review.' : 'Your booking times are unchanged.');
+      }
+      if (!lines.length) return '';
+      const summary = lines.join('\n');
+      this.profile.chat.push({role:'agent', text:summary, ts:Date.now(), kind:'report'});
+      return summary;
     }
   }
 
@@ -792,6 +1001,12 @@ const LabAgents = (() => {
   function normalizeIntake(message) {
     const digits = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
     return String(message || '').trim()
+      .replace(/\bh[\s.-]*p[\s.-]*l[\s.-]*c\b/gi,'HPLC')
+      .replace(/\b(?:an?|one|1) hour and (?:a )?half\b/gi,'1.5 hours')
+      .replace(/\b(?:half (?:an? )?hour|thirty minutes|30 minutes)\b/gi,'0.5 hours')
+      .replace(/\b(?:an? hour|sixty minutes|60 minutes)\b/gi,'1 hour')
+      .replace(/\b(?:ninety|90) minutes\b/gi,'1.5 hours')
+      .replace(/\b(?:noon|midday)\b/gi,'12:00')
       .replace(/\b(my name is\s+)([a-z])([a-z]+)\b/gi, (_, intro, initial, rest) => intro + initial.toUpperCase() + rest)
       .replace(/\b(my name is\s+[a-z]+)\s+(?=i\s+(?:need|want|have|would)\b)/gi, '$1, ')
       .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\s+and a half hours?\b/gi,
@@ -943,7 +1158,7 @@ const LabAgents = (() => {
 
   return {
     DAY_NAMES, at, upcomingMondayIso, canonicalizeDevice, extractOpenDevice, collectDevices,
-    normalizeIntake, detectHours, localChange, prepareProfiles, memberLabel, scheduleIssues, formatSlot, createBlankProfile, emptyProfiles, freeWindows, sharePacket,
+    normalizeIntake, followUpIntent, detectHours, localChange, prepareProfiles, memberLabel, scheduleIssues, formatSlot, createBlankProfile, emptyProfiles, freeWindows, sharePacket,
     labFromPackets, soloDraft, findClashes, deadlineMisses, beforeNegotiation,
     AuraAgent, createAgents
   };

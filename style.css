@@ -111,7 +111,9 @@ h1 {font:400 clamp(33px,3.5vw,48px)/1.16 Georgia,'Times New Roman',serif;letter-
 .msg-user,.msg-agent {white-space:pre-wrap;margin-bottom:28px}
 .msg-user {margin-left:auto;width:fit-content;max-width:84%;padding:11px 17px;border-radius:19px 19px 5px 19px;background:var(--soft)}
 .msg-agent {display:flex;align-items:flex-start;gap:13px;white-space:normal}
-.agent-body {min-width:0}
+.agent-body {min-width:0;overflow-wrap:anywhere}
+.schedule-report .agent-body,#outageReceipt {background:var(--soft);border-radius:12px;padding:12px 16px;line-height:1.6}
+#outageReceipt {white-space:pre-line;overflow-wrap:anywhere;color:var(--text)}
 .agent-body>div:first-child {white-space:pre-wrap}
 .agent-dot {margin-top:8px;width:11px;height:11px;flex:none;border-radius:50%;background:linear-gradient(135deg,#86e2fd,#5251ed)}
 .confirm-inline {margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
@@ -150,7 +152,13 @@ summary {cursor:pointer;font-size:14px;margin:8px 0 16px}
 .neg-grid {display:grid;grid-template-columns:1.12fr 1fr;gap:5%;margin-top:25px}
 .neg-grid article {min-width:0;overflow-wrap:anywhere}
 #clashTabs {display:flex;margin:16px 0}
-.clash-tab {background:var(--rail);border:1px solid var(--line)}
+.clash-tab {background:var(--rail);border:1px solid var(--line);text-align:left;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.clash-tab strong {display:block;font-size:12px;margin-bottom:3px}
+.clash-tab.active {border-color:var(--sub)}
+.neg-grid .warning,.deal.review small {color:light-dark(#a34519,#ffb48a)}
+.neg-grid .agreed {color:light-dark(#08694c,#6ce2b5)}
+.deal.review {border-left:3px solid #e59457}
+.scene-box details {margin-top:12px;font-size:13px}
 .scene-box {margin-bottom:22px}
 .bar-row {font-size:12px;margin-top:10px}
 .bar-track {background:var(--rail);height:24px;border-radius:4px;position:relative;margin-top:5px}
@@ -308,3 +316,21 @@ dialog select,dialog input:not([type=radio]),dialog textarea {display:block;widt
   #graph {margin-top:12px}
   .welcome {margin-bottom:12px}
 }
+
+#accessStatus,#reviewNote {font-size:12px;color:var(--sub)}
+#accessStatus {border-left:1px solid var(--line);padding-left:12px}
+#reviewNote {text-align:center;margin:4px 0 8px}
+.handoff {border-left:3px solid var(--sender);position:relative}
+.handoff small,.deal small {display:block;color:var(--sub);font-size:11px;letter-spacing:.08em;font-weight:600;margin-bottom:10px}
+.handoff>b,.deal p {font-size:13px;font-variant-numeric:tabular-nums}
+.handoff.accepted {margin-left:18px}
+.deal {padding:16px;border:1px solid var(--line);border-radius:14px;margin-top:14px}
+.deal p {display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 0;border-bottom:1px solid var(--line)}
+.deal button {margin-top:8px}
+@media(prefers-reduced-motion:no-preference) {
+  #view-negotiation:not([hidden]) :is(.handoff,.deal) {animation:arrive .32s ease-out backwards}
+  #view-negotiation:not([hidden]) .accepted {animation-delay:.22s}
+  #view-negotiation:not([hidden]) .deal {animation-delay:.44s}
+  @keyframes arrive {from {transform:translateY(8px);opacity:0} to {transform:none;opacity:1}}
+}
+@media(max-width:760px) {#accessStatus {font-size:10px;max-width:100px;padding-left:4px} #teamName {flex:1}}

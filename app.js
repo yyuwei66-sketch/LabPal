@@ -42,6 +42,27 @@
   let ttsEnabled = true;
   let useLocalFallback = false;
   let hasLiveServer = false;
+  let reviewKey = '';
+  const reviewHeaders = () => reviewKey ? {'X-LabPal-Review':reviewKey} : {'X-LabPal-Live':'start'};
+  const invitation = new URLSearchParams(location.hash.slice(1)).get('review');
+  if (invitation) history.replaceState(null,'',location.pathname+location.search);
+
+  async function openReview(available) {
+    if (!invitation) return;
+    if (available) {
+      const r = await fetch('/api/access',{method:'POST',headers:{'X-LabPal-Review':invitation},redirect:'error'});
+      if (r.ok) {
+        reviewKey = invitation;
+        hasLiveServer = true;
+        $('accessStatus').textContent = 'Gemini · Review session';
+        $('accessStatus').title = 'Messages and equipment names go to Google for interpretation. Use fictional data.';
+        $('reviewNote').hidden = false;
+        return;
+      }
+    }
+    $('accessStatus').textContent = 'Review unavailable · Local mode';
+  }
+
   let appState = null;
   let liveStatusNote = '';
 
@@ -109,27 +130,15 @@
     try { sessionApiKey = sessionStorage.getItem('labpal_or_key') || ''; } catch { /* ignore */ }
     let sessionModel = 'anthropic/claude-sonnet-5.5';
 
-    function recompute(announceId = null) {
+    function recompute(announceId = null, newOutages = []) {
       sharedDevices = A.collectDevices(agents.map(a => a.sharePacket()), outages, sharedDevices);
       for (const ag of agents) {
         if (ag.profile.labName && !labName) labName = ag.profile.labName;
       }
-      neg = N.runNegotiation(agents, { outages, sharedDevices, startDate: labStart, commitToAgents: false });
-      let spoken = '';
-      for (const ag of agents) {
-        const notes = {};
-        for (const sc of neg.clashScenes) {
-          if (sc.yielder === ag.id) {
-            const winnerName = A.memberLabel(agents.find(x => x.id === sc.winner)?.profile.name || sc.winner);
-            notes[sc.yieldTask] = `${winnerName}'s agent won ${sc.device} (${sc.reasonCode.replace(/_/g, ' ').toLowerCase()}; +${sc.bid} credit${sc.bid !== 1 ? 's' : ''})`;
-          } else if (sc.winner === ag.id) {
-            notes[sc.winTask] = `Secured contested ${sc.device} slot (${sc.bid ? `-${sc.bid} credit${sc.bid !== 1 ? 's' : ''}` : 'priority held'})`;
-          }
-        }
-        const msg = ag.recordOutcome(neg.soloSlotsByAgent[ag.id], neg.finalSlots, neg.creditDelta[ag.id] || 0, notes, ag.id === announceId, neg);
-        if (ag.id === announceId) spoken = msg;
-      }
-      return spoken;
+      let receipt = '';
+      neg = N.runNegotiation(agents, { outages, sharedDevices, startDate: labStart,
+        announceId: announceId, newOutages, onReceipt:message => { receipt = message; } });
+      return receipt;
     }
     recompute(null);
 
@@ -188,7 +197,8 @@
         const dev = extractOpenDeviceBrowser(cl, liveCat);
 
         if (/\b(class|classes|lecture|lectures|teach|teaching|ta\b|doctor|appointment|meeting|busy|unavailable|can't|cannot|no lab)\b/.test(l) && !dev) {
-          const tDays = days.length ? days : [1];
+          if (!days.length || !/\b(?:morning|afternoon|all day|whole day|to|until)\b|[-–]/i.test(cl)) return {clarify:'Which day and time range should I block?',items:[]};
+          const tDays = days;
           for (const d of tDays) items.push({ kind: 'unavailable', day: d, from: hrsRange.from, to: hrsRange.to, hard: true, private_reason: cl });
           descriptions.push(`mark ${tDays.map(d => A.DAY_NAMES[d]).join(', ')} (${hrsRange.from}–${hrsRange.to}) unavailable`);
           continue;
@@ -391,7 +401,7 @@
         const slots = neg.finalSlots;
         const { consultation } = await ag.consult(text, slots, sharedDevices,
           message => liveCall ? richLocalParse(ag, message, slots) : browserOpenRouterConsult(ag, message, slots),
-          revisionOf, continuationOf);
+          revisionOf, continuationOf, labStart);
         return { consultation, state: snapshot(ag.id) };
       },
       confirm(id, accept, proposalId) {
@@ -402,7 +412,7 @@
           for (const d of conf.discoveredDevices || []) if (!sharedDevices.includes(d)) sharedDevices.push(d);
           if (conf.labName) labName = conf.labName;
           for (const out of conf.outageRequests || []) outages.push(out);
-          const spokenSummary = recompute(ag.id) || conf.applied.join(' ');
+          const spokenSummary = recompute(ag.id, conf.outageRequests) || conf.applied.join(' ');
           return { accepted: true, spokenSummary, state: snapshot(ag.id) };
         }
         const d = ag.discardProposal();
@@ -412,7 +422,7 @@
         const dev = A.canonicalizeDevice(device || sharedDevices[0] || 'Shared Equipment', sharedDevices);
         if (!sharedDevices.includes(dev)) sharedDevices.push(dev);
         outages.push({ device: dev, start: day * 20 + fromSlot, end: day * 20 + toSlot });
-        const spokenSummary = recompute(id);
+        const spokenSummary = recompute(id, [outages.at(-1)]);
         return { spokenSummary, state: snapshot(id) };
       },
       deleteMemory(id, kind, idx) {
@@ -457,7 +467,13 @@
         const ct = r.headers.get('content-type') || '';
         if (r.ok && ct.includes('application/json')) {
           const state = await r.json();
+          if (state.browserWorkspace) {
+            useLocalFallback = true;
+            await openReview(state.reviewAvailable);
+            return localStore.getState(agentId);
+          }
           hasLiveServer = !!state.localLive;
+          if (hasLiveServer) $('accessStatus').textContent = 'Gemini Live available';
           return state;
         }
         if (appState) throw Error('Workspace unavailable. Try again.');
@@ -523,13 +539,14 @@
   }
 
   const live = LabLive.create({
+    normalizeAddress: LabIntake.normalizeAddress,
     render: () => voice.render(),
     audible: () => ttsEnabled,
     error: message => outputError(message),
     context: () => ({name:appState.viewer.profile.name, devices:appState.devices}),
-    consult: message => submitConsultation(message, null, true, true),
+    consult: (message,valid) => submitConsultation(message, null, true, true,valid),
     async token(signal) {
-      const r = await fetch('/api/live-token', {method:'POST',headers:{'X-LabPal-Live':'start'},signal});
+      const r = await fetch('/api/live-token', {method:'POST',headers:reviewHeaders(),redirect:'error',signal});
       const data = await r.json();
       if (!r.ok || !data.token) throw Error('Session unavailable');
       return data.token;
@@ -751,8 +768,8 @@
     submitConsultation(editText.value, editor.dataset.proposal);
   };
 
-  async function submitConsultation(text, revisionOf, fromCall = false, liveCall = false) {
-    const clean = String(text || '').trim();
+  async function submitConsultation(text, revisionOf, fromCall = false, liveCall = false, valid = () => true) {
+    const clean = LabIntake.normalizeAddress(String(text || '').trim());
     if (!clean || busy || voice.mode === 'dictation') return;
     $('heroCard').classList.remove('expanded');
     if (!revisionOf) clearOriginal();
@@ -766,7 +783,32 @@
     liveStatusNote = 'Checking resources and constraints…';
     renderChatFeed();
     try {
-      const res = await apiPost('/api/consult', { agentId: activeAgentId, text: clean, revisionOf, continuationOf, live:liveCall });
+      let message = clean;
+      // A standalone paraphrase cannot see the agent's unfinished booking.
+      const contextual = appState.viewer.awaitingDetails || A.followUpIntent(clean) || /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(clean) || /\btomorrow\b/i.test(clean)
+        || Object.keys(LabIntake.limits(A.normalizeIntake(clean)).values).length > 0;
+      if (!contextual && !LabIntake.isGreeting(clean) && (reviewKey || (liveCall && hasLiveServer))) {
+        const r = await fetch('/api/understand', {method:'POST',redirect:'error',
+          headers:{...reviewHeaders(),'Content-Type':'application/json'},
+          body:JSON.stringify({text:clean,devices:appState.devices}),signal:AbortSignal.timeout(19000)});
+        if (!valid()) { liveStatusNote=''; renderChatFeed(); return; }
+        if (!r.ok) throw Error(r.status===429 ? 'Review quota reached. No change was made.' : 'Gemini is unavailable. Please retry. No change was made.');
+        const output = await r.json();
+        if (output.clarify) {
+          liveStatusNote = output.clarify;
+          if (!fromCall) $('askInput').value = clean;
+          if (editor.open) $('editStatus').textContent = output.clarify;
+          renderChatFeed();
+          return output.clarify;
+        }
+        message = output.message;
+        // Never lose a user-stated boundary, even if the model paraphrases it away.
+        const limits = t => LabIntake.limits(A.normalizeIntake(t)).values;
+        const before = limits(clean), after = limits(message);
+        if (Object.keys(before).some(k => JSON.stringify(before[k]) !== JSON.stringify(after[k]))) message = clean;
+      }
+      if (!valid()) { liveStatusNote=''; renderChatFeed(); return; }
+      const res = await apiPost('/api/consult', { agentId: activeAgentId, text:message, today:LabIntake.localDate(), revisionOf, continuationOf, live:liveCall || !!reviewKey });
       liveStatusNote = '';
       appState = res.state;
       activeAgentId = appState.viewer.profile.id;
@@ -895,7 +937,7 @@
     const prof = viewer.profile;
     const pending = viewer.pendingProposal;
 
-    const hasConversation = prof.chat.some(m => m.role === 'user') || Boolean(liveStatusNote) || Boolean(pending);
+    const hasConversation = prof.chat.some(m => m.role === 'user' || m.kind === 'report') || Boolean(liveStatusNote) || Boolean(pending);
     heroCard.classList.toggle('compact', hasConversation);
     feed.hidden = !hasConversation;
     const items = prof.chat.filter(m => m.kind !== 'greeting').map(m => {
@@ -904,7 +946,7 @@
       }
       const showConfirm = pending && m.proposalId === pending.id;
       return `
-        <div class="msg-agent ${showConfirm ? 'readback' : ''}">
+        <div class="msg-agent ${m.kind === 'report' ? 'schedule-report' : ''} ${showConfirm ? 'readback' : ''}">
           <span class="agent-dot"></span>
           <div class="agent-body">
             <div>${esc(m.text)}</div>
@@ -986,14 +1028,17 @@
         <path d="${path}" ${d ? '' : 'stroke-dasharray="4 5"'} />
         <circle cx="${x}" cy="3" r="2.5" fill="var(--paper)"/></g>`;
     }).join('');
-    const scene = neg.clashScenes.find(sc => sc.contenders.some(c => c.agent === prof.id));
+    const mine = neg.clashScenes.filter(sc => sc.contenders.some(c => c.agent === prof.id));
+    const scene = mine.find(sc => sc.status === 'unresolved') || mine[0];
     const names = scene?.contenders.map(c => agentLabel(team.find(d => d.id === c.agent))).join(' ↔ ');
-    $('teamUpdate').innerHTML = scene ? `<button data-view="negotiation" data-scene="${neg.clashScenes.indexOf(scene)}">${icon('exchange')}<span>${esc(names)} · ${esc(scene.device)}</span><b>View exchange</b>${icon('arrow')}</button>`
+    $('teamUpdate').innerHTML = scene ? `<button data-view="negotiation" data-scene="${neg.clashScenes.indexOf(scene)}">${icon('exchange')}<span>${esc(names)} · ${esc(scene.device)}</span><b>${scene.status === 'unresolved' ? 'Review conflict' : 'View exchange'}</b>${icon('arrow')}</button>`
       : `<button data-view="calendar">${icon('calendar')} Team calendar ${icon('arrow')}</button>`;
     $('teamUpdate').hidden = !scene;
   }
 
   function renderAll() {
+    $('outageReceipt').hidden = true;
+    $('outageReceipt').textContent = '';
     if (!appState) return;
     const viewer = appState.viewer;
     const prof = viewer.profile;
@@ -1046,6 +1091,9 @@
       const soloS = neg.viewerSoloSlots[t.id];
       const moved = planMode === 'after' && s !== undefined && soloS !== undefined && s !== soloS;
       const reason = explanations[t.id] || '';
+      const bounds = [t.ready!=null ? 'Earliest start '+A.formatSlot(t.ready) : '',
+        t.hard && t.deadline!=null ? 'Finish by '+A.DAY_NAMES[Math.floor((t.deadline-1)/20)]+' '+E.at((t.deadline-1)%20+1) : '',
+        t.deps.length ? 'After '+t.deps.join(', ') : ''].filter(Boolean).join(' · ');
       return `
         <div class="tl-item">
           <span class="tl-dot ${i === 0 ? 'active' : moved ? 'offer' : ''}"></span>
@@ -1056,6 +1104,7 @@
           </div>
           <p class="tl-desc">
             <strong style="color:light-dark(#172539, #f1f5f9)">${esc(t.title)}</strong> · ${esc(t.device)} · ${esc(t.id)}
+            ${bounds ? `<br><small>${esc(bounds)}</small>` : ''}
             ${planMode === 'after' && reason ? `<br><small style="color:light-dark(#075985, #7dd3fc)">${esc(reason)}</small>` : ''}
           </p>
         </div>
@@ -1070,7 +1119,7 @@
     $('negResults').hidden = !active;
     $('reportOutageBtn').hidden = !appState.devices.length;
     $('meetingStatsLine').textContent = active
-      ? `${neg.initialClashesCount} conflict${neg.initialClashesCount === 1 ? '' : 's'} · ${neg.remainingClashesCount} unresolved · ${neg.roundsUsed} round${neg.roundsUsed === 1 ? '' : 's'}` : '';
+      ? `${neg.initialClashesCount} initial conflict${neg.initialClashesCount === 1 ? '' : 's'} · ${neg.remainingClashesCount} unresolved · ${neg.roundsUsed} round${neg.roundsUsed === 1 ? '' : 's'}` : '';
     if (!active) {
       for (const id of ['meetingAvatars','clashTabs','clashSceneDetail','fullNegLog','exchange']) $(id).replaceChildren();
       return;
@@ -1096,72 +1145,74 @@
 
     const memberName = id => agentLabel(appState.directory.find(d => d.id === id));
     const selected = scenes[selectedClashIdx];
-    const messages = selected ? neg.rawLog.filter(m => m.body.clash === selected.id && ['OFFER','ACCEPT'].includes(m.type)) : [];
+    const review = selected?.status === 'unresolved';
+    const events = selected ? neg.rawLog.filter(m => m.body.clash === selected.id) : [];
+    const messages = events.filter(m => ['OFFER','ACCEPT'].includes(m.type));
     $('exchange').innerHTML = messages.map(m => {
       const from = appState.directory.find(d => d.id === m.from);
       const offer = m.type === 'OFFER';
       const slot = offer ? m.body.alternative : m.body;
       const when = A.formatSlot(slot.start,slot.end-slot.start);
-      return `<article class="handoff">
+      const original = offer ? m.body.release : null;
+      const detail = original ? `${esc(A.formatSlot(original.start,original.end-original.start))} → ${esc(when)}` : esc(when);
+      return `<article class="handoff ${offer ? 'proposed':'accepted'}" style="--sender:${esc(from.theme.accent)}">
+        <small>${offer?'01 · PROPOSAL':'02 · ACCEPTANCE'}</small>
         <div><span class="ava" style="--member:${esc(from.theme.accent)}">${esc(from.theme.initials)}</span>
           <strong>${esc(memberName(m.from))}’s agent</strong> ${icon('arrow')} ${esc(memberName(m.to))}’s agent</div>
-        <p>${offer ? 'Proposed moving' : 'Accepted'} the ${esc(selected.device)} booking ${offer ? 'to' : 'for'} <b>${esc(when)}</b>.</p>
+        <p>${offer ? 'Proposed moving ' + esc(memberName(m.to)) + '’s booking on ' + esc(selected.device)
+          : 'Accepted the new time. It meets the booking constraints.'}</p><b>${detail}</b>
       </article>`;
     }).join('') || '<p class="empty-line">No offers exchanged for this plan.</p>';
+    if (review) {
+      $('exchange').innerHTML = `<div class="deal review">
+        <small>${selected.round ? 'ROUND ' + selected.round + ' · ESCALATED' : 'ROUND LIMIT REACHED'}</small>
+        <h4>No agreement on ${esc(selected.device)}</h4>
+        <p>${selected.reasonCode === 'ESCALATED'
+          ? 'Neither agent found an alternative that met the scheduling constraints.'
+          : 'Negotiation ended before the agents could review this overlap.'}</p>
+        <p>Check equipment availability or revise one request with its owner.</p>
+        <button data-view="calendar">Open team calendar ${icon('arrow')}</button></div>`;
+    } else if (events.some(m => m.type === 'COMMIT')) {
+      $('exchange').insertAdjacentHTML('beforeend', `<div class="deal"><small>03 · TEAM CALENDAR</small>
+        <h4>${esc(selected.device)} · Current plan</h4>
+        ${neg.remainingClashesCount ? '<p class="warning">Other conflicts still need review.</p>' : ''}
+        ${selected.contenders.map(c => `<p>${esc(memberName(c.agent))}<b>${esc(A.formatSlot(neg.finalSlots[c.task],c.duration))}</b></p>`).join('')}
+        <button data-view="calendar">Open team calendar ${icon('arrow')}</button></div>`);
+    }
     if (!scenes.length) {
       $('clashTabs').innerHTML = '';
       $('clashSceneDetail').innerHTML = `<p class="empty-line">${neg.remainingClashesCount ? 'Unresolved conflict. Review the requests or availability.' : appState.totalTasksCount ? 'The current requests fit without any overlaps.' : 'No clashes yet — submit overlapping equipment requests across 2+ members to inspect clash resolution.'}</p>`;
     } else {
       $('clashTabs').innerHTML = scenes.map((sc, idx) => `
-        <button type="button" class="clash-tab ${idx === selectedClashIdx ? 'active' : ''}" data-clashidx="${idx}">
+        <button type="button" class="clash-tab ${idx === selectedClashIdx ? 'active' : ''}" aria-pressed="${idx === selectedClashIdx}" data-clashidx="${idx}">
+          <strong class="${sc.status === 'unresolved' ? 'warning' : 'agreed'}">${sc.status === 'unresolved' ? 'Needs review' : 'Agreed'} · ${sc.round ? 'Round ' + sc.round : 'Round limit'}</strong>
           ${esc(sc.device)} · ${esc(sc.contenders.map(c => memberName(c.agent)).join(' ↔ '))}
         </button>
       `).join('');
 
-      const sc = scenes[selectedClashIdx];
-      const barStyle = (start, dur, color) => {
-        if (start == null) return 'display:none';
-        return `left:${(start % 20) * 5}%;width:${dur * 5}%;background:${color}`;
-      };
-
-      $('clashSceneDetail').innerHTML = `
-        <div class="scene-box">
-          <h4>Before Negotiation · Overlap on ${esc(sc.device)} (${esc(sc.overlapWindow)})</h4>
-          ${sc.contenders.map(c => `
-            <div class="bar-row">
-              <span class="bar-time">${esc(A.formatSlot(c.beforeStart, c.duration))}</span>
-              <span><strong>${esc(c.name)}</strong> [${esc(c.task)}]</span>
-              <div class="bar-track">
-                <div class="bar-fill" style="${barStyle(c.beforeStart, c.duration, '#fb7185')}"></div>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-
-        <div class="scene-box">
-          <h4>After Negotiation · Revised Slots</h4>
-          ${sc.contenders.map(c => `
-            <div class="bar-row">
-              <span class="bar-time">${esc(A.formatSlot(c.afterStart, c.duration))}</span>
-              <span><strong>${esc(c.name)}</strong> [${esc(c.task)}]</span>
-              <div class="bar-track">
-                <div class="bar-fill" style="${barStyle(c.afterStart, c.duration, '#34d399')}"></div>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-
-        <div class="scene-box">
-          <h4>Why the slot changed</h4>
-          <p class="tl-desc"><strong style="color:light-dark(#142438, #fff)">Why:</strong> ${esc(sc.whySummary)}</p>
-          <p class="tl-desc"><strong style="color:light-dark(#00684b, #34d399)">Chosen deal:</strong> ${esc(sc.resolutionSummary)}</p>
-          ${sc.alternativesRejected?.length ? `
-            <p class="tl-desc"><strong style="color:light-dark(#485a70, #94a3b8)">Alternatives rejected:</strong>
-              ${sc.alternativesRejected.map(a => `${esc(a.slotLabel)} (${esc(a.reason)})`).join(' · ')}
-            </p>
-          ` : ''}
-        </div>
-      `;
+      const sc = selected;
+      const slots = (key, title, color) => `<div class="scene-box">
+        <h4>${title}</h4>
+        ${sc.contenders.map(c => `<div class="bar-row">
+          <span class="bar-time">${esc(A.formatSlot(c[key], c.duration))}</span>
+          <strong>${esc(memberName(c.agent))}</strong> · ${esc(c.task)}
+          <div class="bar-track"><div class="bar-fill" style="left:${(c[key] % 20) * 5}%;width:${c.duration * 5}%;background:${color}"></div></div>
+        </div>`).join('')}
+      </div>`;
+      $('clashSceneDetail').innerHTML = slots('beforeStart',
+        (review ? 'Still overlapping' : 'Before') + ' · ' + esc(sc.device) + ' · ' + esc(sc.overlapWindow), '#fb7185');
+      if (!review) {
+        $('clashSceneDetail').insertAdjacentHTML('beforeend',
+          slots('afterStart', 'After round ' + sc.round, '#34d399') + `
+          <div class="scene-box">
+            <h4>Why the slot changed</h4>
+            <p class="tl-desc">${esc(sc.whySummary)}</p>
+            <p class="tl-desc">${esc(memberName(sc.winner))} kept the slot. ${esc(memberName(sc.yielder))} moved${sc.bid ? ' and received ' + sc.bid + ' credit' + (sc.bid === 1 ? '' : 's') : ''}.</p>
+            ${sc.alternativesRejected?.length ? `<details><summary>Other times considered</summary>
+              ${sc.alternativesRejected.map(alt => `<p class="tl-desc">${esc(alt.slotLabel)} · ${esc(alt.reason)}</p>`).join('')}
+            </details>` : ''}
+          </div>`);
+      }
     }
 
     if (!neg.timeline.length) {
@@ -1507,7 +1558,8 @@
     const clashBtn = ev.target.closest('[data-clashidx]');
     if (clashBtn) {
       selectedClashIdx = Number(clashBtn.dataset.clashidx);
-      renderAll();
+      renderNegotiationView(appState.negotiation);
+      $('clashTabs').querySelector('.active')?.focus({ preventScroll: true });
       return;
     }
 
@@ -1531,7 +1583,7 @@
     $('liveKey').value = '';
     $('liveKeyLabel').hidden = hasLiveServer;
     $('liveKey').required = !hasLiveServer;
-    $('liveAccess').innerHTML = hasLiveServer ? 'Uses the Gemini key configured on this local server.'
+    $('liveAccess').innerHTML = reviewKey ? 'This invitation covers a limited number of calls. No personal key is required.' : hasLiveServer ? 'Uses the Gemini key configured on this local server.'
       : 'Your key goes directly to Google to request a single-use token. LabPal does not save it. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a Gemini key</a>';
     $('liveDialog').showModal();
   };
@@ -1638,6 +1690,8 @@
       $('outageDialog').close();
       appState = res.state;
       renderAll();
+      $('outageReceipt').textContent = res.spokenSummary;
+      $('outageReceipt').hidden = !res.spokenSummary;
 
     } catch (err) {
       syncModeFromState();

@@ -12,7 +12,8 @@ const LabLive = (() => {
       method:'POST', signal, cache:'no-store', credentials:'omit', redirect:'error',
       headers:{ 'Content-Type':'application/json', 'x-goog-api-key':key },
       body:JSON.stringify({ uses:1, newSessionExpireTime:new Date(Date.now()+60000).toISOString(),
-        expireTime:new Date(Date.now()+1800000).toISOString() })
+        expireTime:new Date(Date.now()+600000).toISOString(),
+        bidiGenerateContentSetup:setup({}) })
     });
     if (!r.ok) throw Error('Token request failed');
     const data = await r.json();
@@ -26,8 +27,10 @@ const LabLive = (() => {
       realtimeInputConfig:{activityHandling:'START_OF_ACTIVITY_INTERRUPTS',
         automaticActivityDetection:{endOfSpeechSensitivity:'END_SENSITIVITY_LOW', silenceDurationMs:1600}},
       systemInstruction:{parts:[{text:[
-        'You are LabPal, a lab scheduling assistant. Wait for the user. Let them pause, interrupt or correct themselves. Reply briefly in their language.',
-        'For each complete scheduling turn, introduction, follow-up detail or calendar question, call consult_labpal once before replying. Use only the current turn, cleaned up in English. Retain names, negations, times, deadlines and final corrections. Never fill in missing details.',
+        'You are LabPal, a lab scheduling assistant. Do not greet the user first. Wait for a full utterance. Let them pause, interrupt or correct themselves. Reply briefly in their language.',
+        'Your name is LabPal, pronounced Lab Pal. At the start of a greeting, Hi Love Pal, Hey Lap Pal and Hello Lab Paul mean the user is addressing LabPal. Preserve the rest of the message.',
+        'Call consult_labpal exactly once BEFORE any speech for each user message, including incomplete requests, introductions and corrections. The tool is the only authority for scheduling replies. Use only the current turn, cleaned up in English. Retain names, negations, times, deadlines and final corrections. Never fill in missing details.',
+        'Normalize conversational durations to numeric hours, spell equipment acronyms as one word and honor the final correction. Separate sample availability from preferred times using the words Samples ready DAY at TIME. State deadlines as Finish by DAY at TIME. Keep missing information missing. Distinguish a question from an instruction.',
         'A project or experiment is a purpose, not a device. Do not infer any day, time or duration. Ask one short question at a time, following the tool result. For ambiguous names ask for spelling.',
         'Speak the result naturally. Never claim you booked or changed anything. Only the person can confirm with the on-screen button. Do not repeat a tool call to confirm.',
         'For a LabPal receipt after an on-screen action, summarize the actual result without calling any tool.',
@@ -35,7 +38,7 @@ const LabLive = (() => {
       ].join('\n')}]},
       tools:[{functionDeclarations:[{name:'consult_labpal',
         description:'Submit the current spoken message for clarification, schedule lookup or a draft. Cannot confirm.',
-        parameters:{type:'OBJECT',properties:{message:{type:'STRING',description:'Only what the user just said, in English.'}},required:['message']}
+        parameters:{type:'OBJECT',properties:{message:{type:'STRING',description:'The complete corrected intent in plain English. Preserve explicit constraints and task IDs.'}},required:['message']}
       }]}]};
   }
 
@@ -89,6 +92,8 @@ const LabLive = (() => {
       if (!s) return;
       session = null;
       clearTimeout(s.timeout);
+      clearTimeout(s.limit);
+      clearTimeout(s.settle);
       s.abort.abort();
       silence(s);
       s.ws?.close(1000);
@@ -120,19 +125,37 @@ const LabLive = (() => {
     function send(s, body) {
       if (current(s) && s.ws.readyState === 1) s.ws.send(JSON.stringify(body));
     }
-    async function consult(s, calls) {
-      const responses = [];
-      for (const call of calls) {
-        if (!current(s) || s.cancelled.has(call.id)) continue;
-        const msg = typeof call.args?.message === 'string' ? call.args.message.trim() : '';
-        let result = 'Only ask for scheduling details. No action was taken.';
-        if (call.name === 'consult_labpal' && msg && msg.length <= 3000 && !s.seen.has(call.id)) {
-          s.seen.add(call.id);
-          result = await ui.consult(msg) || 'The request was not processed. Please ask the user to repeat it.';
+    // Live can speak without requesting a tool. Gate that speech until the
+    // scheduler has answered. Group corrections across short model turns.
+    function settle(s) {
+      clearTimeout(s.settle);
+      const epoch = s.epoch;
+      s.settle = setTimeout(async () => {
+        if (!current(s) || epoch !== s.epoch || s.consulting) return;
+        const calls = [...s.calls.values()].filter(c=>!s.cancelled.has(c.id));
+        const transcript = s.words.trim();
+        const text = transcript || calls.at(-1)?.args?.message;
+        if (!text || typeof text !== 'string' || text.length>3000) return;
+        s.consulting = true;
+        const valid = () => current(s) && epoch===s.epoch;
+        try {
+          const result = await ui.consult(text,valid) || 'No changes made. Please check the screen.';
+          if (!valid()) return;
+          s.calls.clear();
+          s.words='';
+          s.checked=true;
+          s.input=false;
+          s.caption='';
+          const responses = calls.filter(c=>!s.cancelled.has(c.id)).map(c=>({id:c.id,name:c.name,response:{result}}));
+          if (responses.length) send(s,{toolResponse:{functionResponses:responses}});
+          else send(s,{realtimeInput:{text:'LabPal receipt: '+result}});
+        } catch {
+          if (current(s)) close('Could not check the schedule. Please try again.');
+        } finally {
+          s.consulting=false;
+          if (current(s) && epoch!==s.epoch && s.words.trim()) settle(s);
         }
-        if (!s.cancelled.has(call.id)) responses.push({id:call.id, name:call.name, response:{result}});
-      }
-      if (responses.length) send(s,{toolResponse:{functionResponses:responses}});
+      }, 1900);
     }
     function receive(s, data) {
       if (!current(s)) return;
@@ -142,6 +165,7 @@ const LabLive = (() => {
         if (msg.setupComplete) {
           clearTimeout(s.timeout);
           s.ready = true;
+          s.limit = setTimeout(()=>{ if(current(s)) close('Call time limit reached. Start a new call to continue.'); }, 8 * 60 * 1000);
           s.source.connect(s.meter);
           s.meter.connect(s.capture);
           s.capture.connect(s.ctx.destination);
@@ -149,26 +173,39 @@ const LabLive = (() => {
         const c = msg.serverContent;
         if (c?.interrupted) { silence(s); s.caption=''; s.skip=false; }
         if (c?.inputTranscription?.text) {
-          s.skip = false;
-          s.caption = (s.input ? s.caption : '') + c.inputTranscription.text;
-          s.input = true;
+          if (s.checked) {silence(s);s.caption='';s.checked=false;}
+          s.epoch++;
+          s.skip=false;
+          const fragment=c.inputTranscription.text;
+          s.words += (/[.!?]$/.test(s.words) && /^\w/.test(fragment) ? ' ' : '') + fragment;
+          s.caption=ui.normalizeAddress ? ui.normalizeAddress(s.words) : s.words;
+          s.input=true;
+          settle(s);
         }
-        if (c?.outputTranscription?.text) {
-          s.caption = (s.input ? '' : s.caption) + c.outputTranscription.text;
+        if (s.checked && c?.outputTranscription?.text) {
+          s.caption += c.outputTranscription.text;
           s.input = false;
         }
-        if (!c?.interrupted) for (const part of c?.modelTurn?.parts || []) if (part.inlineData) play(s,part.inlineData);
-        if (c?.turnComplete) { s.skip=false; s.input=false; }
+        if (s.checked && !c?.interrupted) for (const part of c?.modelTurn?.parts || []) if (part.inlineData) play(s,part.inlineData);
+        if (c?.turnComplete) {s.skip=false;s.input=false;}
         for (const id of msg.toolCallCancellation?.ids || []) s.cancelled.add(id);
-        if (msg.toolCall?.functionCalls) consult(s,msg.toolCall.functionCalls)
-          .catch(()=>{ if (current(s)) close('Could not check the schedule. Please try again.'); });
+        for (const call of msg.toolCall?.functionCalls || []) {
+          if (s.seen.has(call.id)) continue;
+          s.seen.add(call.id);
+          if (s.checked || call.name !== 'consult_labpal') {
+            send(s,{toolResponse:{functionResponses:[{id:call.id,name:call.name,response:{result:'No additional action. Use the last receipt.'}}]}});
+          } else {
+            s.calls.set(call.id,call);
+            if (!s.consulting) settle(s);
+          }
+        }
         notify();
       } catch { close('Gemini Live could not process this response. Try the browser call.'); }
     }
     async function start(key) {
       if (session) return;
       const s = session = {abort:new AbortController(), output:new Set(), seen:new Set(), cancelled:new Set(),
-        next:0, caption:'', ready:false};
+        next:0, caption:'', ready:false, calls:new Map(),words:'',epoch:0,checked:false};
       notify();
       let stage = 'microphone';
       try {
@@ -209,6 +246,8 @@ const LabLive = (() => {
       receipt(text) {
         if (!session?.ready) return;
         session.skip = false;
+        session.checked = true;
+        session.caption = '';
         send(session,{realtimeInput:{text:'LabPal receipt: ' + text}});
       },
       get active(){return !!session;}, get ready(){return !!session?.ready;}, get caption(){return session?.caption || '';},

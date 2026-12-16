@@ -95,6 +95,24 @@ async function checkIncompleteBooking() {
 }
 
 async function check() {
+  for (const phrase of ['Hi love pal','Hi, Love Pal!', 'Hey lap pal','Hello Lab Paul','HI LOVEPAL','Hi, LabPal', 'Hi lab-pal']) {
+    const clean = intake.cleanSpeech(phrase);
+    assert.ok(intake.isGreeting(clean), clean);
+    assert.equal(intake.cleanSpeech(clean),clean);
+  }
+  for (const phrase of ['I love Pal', 'I need a laptop', 'Book Lab Paul on Monday', 'My name is Love Pal', 'Hi, I love palm trees']) {
+    assert.equal(intake.cleanSpeech(phrase),phrase);
+  }
+  const greeter = createWorkspaceState().getAgent('agent_1');
+  const greet = () => greeter.consult('Hi love pal',{},[],()=>assert.fail('Greeting should not require parsing'));
+  assert.match((await greet()).consultation.reply,/Hi! I'm LabPal/);
+  assert.equal(greeter.pendingProposal,null);
+  const requestWithGreeting = 'Hey love pal, I need the HPLC for an hour on Tuesday at 9 am.';
+  const result = await greeter.consult(requestWithGreeting,{},[],t=>localParseUtterance(greeter,t,{},[]));
+  assert.equal(result.consultation.proposal.items[0].device,'HPLC');
+  const draftId = greeter.pendingProposal.id;
+  await greet();
+  assert.equal(greeter.pendingProposal.id,draftId);
   await checkIncompleteBooking();
   await checkPlanningHelp();
   assert.equal(intake.cleanSpeech('um I I need two hours no three hours Monday sorry Tuesday at 1 pm I mean 2 pm'),
@@ -128,7 +146,9 @@ async function check() {
   const edited = await say(draft.proposal.requestText, draft.proposal.id);
   assert.deepEqual(edited.proposal.items, draft.proposal.items);
   member.confirmProposal();
-  assert.match(workspace.recompute(member.id), /Mon W1 · 13:00–15:00.+Tue W1 · 13:00–15:00.+Thu W1 · 08:00–18:00/);
+  assert.deepEqual(workspace.recompute(member.id).split('\n'), [
+    'HPLC: Mon W1 · 13:00–15:00.', 'HPLC: Tue W1 · 13:00–15:00.', 'HPLC: Thu W1 · 08:00–18:00.'
+  ]);
   const query = await say('Can you tell me my schedule for Monday and Tuesday?');
   assert.match(query.reply, /Mon W1.+Tue W1/);
   assert.doesNotMatch(query.reply, /Thu W1/);

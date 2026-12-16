@@ -43,31 +43,12 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
     }
   }
 
-  function recompute(announceForAgentId = null) {
+  function recompute(announceForAgentId = null, newOutages = []) {
     syncSharedCatalog();
-    negotiation = N.runNegotiation(agents, { outages, sharedDevices, startDate: labStart, commitToAgents: false });
-    let spokenSummary = '';
-    for (const ag of agents) {
-      const announce = ag.id === announceForAgentId;
-      const notes = {};
-      for (const sc of negotiation.clashScenes) {
-        if (sc.yielder === ag.id) {
-          const winnerName = A.memberLabel(agents.find(x => x.id === sc.winner)?.profile.name || sc.winner);
-          notes[sc.yieldTask] = `${winnerName}'s agent won ${sc.device} (${sc.reasonCode.replace(/_/g, ' ').toLowerCase()}; +${sc.bid} credit${sc.bid !== 1 ? 's' : ''})`;
-        } else if (sc.winner === ag.id) {
-          notes[sc.winTask] = `Secured contested ${sc.device} slot (${sc.bid ? `-${sc.bid} credit${sc.bid !== 1 ? 's' : ''}` : 'priority held'})`;
-        }
-      }
-      const msg = ag.recordOutcome(
-        negotiation.soloSlotsByAgent[ag.id],
-        negotiation.finalSlots,
-        negotiation.creditDelta[ag.id] || 0,
-        notes,
-        announce, negotiation
-      );
-      if (announce) spokenSummary = msg;
-    }
-    return spokenSummary;
+    let receipt = '';
+    negotiation = N.runNegotiation(agents, { outages, sharedDevices, startDate: labStart,
+      announceId: announceForAgentId, newOutages, onReceipt:message => { receipt = message; } });
+    return receipt;
   }
 
   recompute(null);
@@ -150,6 +131,7 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
   return {
     getAgent,
     getSharedDevices: () => [...sharedDevices],
+    getLabStart: () => labStart,
     getLabName: () => labName,
     recompute,
     buildClientState,
@@ -174,7 +156,7 @@ function createWorkspaceState(initialProfiles = A.emptyProfiles()) {
     addOutage(outage, viewerId) {
       if (outage.device && !sharedDevices.includes(outage.device)) sharedDevices.push(outage.device);
       outages.push(outage);
-      const summary = recompute(viewerId);
+      const summary = recompute(viewerId, [outage]);
       return { summary, state: buildClientState(viewerId) };
     },
     deleteMemoryItem(agentId, kind, index) {
@@ -232,17 +214,29 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function createAppServer({ liveKey, issueToken = Live.issueToken } = {}) {
+function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = process.env.RENDER === 'true', gateway } = {}) {
+  if (cloud) gateway ||= require('./cloud.cjs').createGateway();
   const store = createWorkspaceState();
   const getLiveKey = () => liveKey ?? geminiKey();
 
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
+      res.setHeader('Referrer-Policy','no-referrer');
+      res.setHeader('X-Content-Type-Options','nosniff');
+      res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://openrouter.ai; media-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'");
+      if (cloud && url.pathname.startsWith('/api/')) return await gateway(req,res,url.pathname,sendJson);
       // Keep the server key on this machine. Do not expose a token issuer to
       // external origins or hosted copies of the static app.
       const local = req.socket.remoteAddress === '127.0.0.1' &&
         /^(?:localhost|127\.0\.0\.1):\d+$/.test(req.headers.host);
+      if (url.pathname === '/api/understand' && req.method === 'POST') {
+        if (!local || req.headers.origin !== 'http://' + req.headers.host || req.headers['x-labpal-live'] !== 'start') return sendJson(res,403,{error:'Local access only'});
+        const {text,devices} = await readJsonBody(req);
+        if (typeof text !== 'string' || text.length>3000) return sendJson(res,400,{error:'Invalid request'});
+        try { return sendJson(res,200,await require('./cloud.cjs').understand(text,devices)); }
+        catch { return sendJson(res,502,{error:'Model unavailable. No changes made.'}); }
+      }
       if (url.pathname === '/api/live-token' && req.method === 'POST') {
         if (!local || req.headers.origin !== 'http://' + req.headers.host || req.headers['x-labpal-live'] !== 'start') {
           return sendJson(res,403,{error:'Local Gemini Live access unavailable.'});
@@ -277,7 +271,8 @@ function createAppServer({ liveKey, issueToken = Live.issueToken } = {}) {
         const { consultation, parsedSource } = await ag.consult(text, slots, catalog,
           message => body.live === true ? LLM.localParseUtterance(ag, message, slots, catalog)
             : LLM.consultPartner(ag, message, slots, catalog, store.getLabName()),
-          body.revisionOf, body.continuationOf);
+          body.revisionOf, body.continuationOf, store.getLabStart(),
+          typeof body.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.today) ? body.today : undefined);
         return sendJson(res, 200, {
           consultation,
           parsedSource,
@@ -295,7 +290,7 @@ function createAppServer({ liveKey, issueToken = Live.issueToken } = {}) {
           for (const out of confirmed.outageRequests || []) {
             store.pushOutage(out);
           }
-          const spokenSummary = store.recompute(ag.id) || confirmed.applied.join(' ');
+          const spokenSummary = store.recompute(ag.id, confirmed.outageRequests) || confirmed.applied.join(' ');
           return sendJson(res, 200, {
             accepted: true,
             applied: confirmed.applied,
@@ -393,8 +388,9 @@ if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
   const { server } = createAppServer();
   const llm = LLM.getLlmStatus();
-  server.listen(port, '127.0.0.1', () => {
+  server.listen(port, process.env.RENDER === 'true' ? '0.0.0.0' : '127.0.0.1', () => {
     const address = 'http://127.0.0.1:' + server.address().port + '/';
+    if (process.env.RENDER === 'true') return console.log('LabPal review service ready.');
     console.log('LabPal server running at ' + address);
     console.log('Gemini Live key ' + (geminiKey() ? 'configured' : 'not configured'));
     if (process.platform === 'win32' && process.argv.includes('--open')) {

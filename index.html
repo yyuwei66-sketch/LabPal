@@ -36,7 +36,7 @@
     <header class="toolbar">
       <button id="expand" data-icon="panel" aria-label="Open sidebar" title="Open sidebar"></button>
       <span id="teamName" data-icon="team"><span id="workspaceLabel">Team workspace</span></span>
-      <span id="scheduleWarning" role="status" hidden></span>
+      <span id="accessStatus">Local scheduling</span><span id="scheduleWarning" role="status" hidden></span>
       <button id="newMember" data-icon="plus">Add member</button>
     </header>
     <section id="view-overview">
@@ -73,6 +73,7 @@
             <button type="button" class="tiny-pill-btn" id="voiceStop" hidden>End call</button>
           </div>
         </div>
+        <p id="reviewNote" hidden>Gemini processes messages and equipment names. Use fictional data.</p>
         <form id="askForm" autocomplete="off">
           <textarea id="askInput" rows="2" placeholder="Describe what you’d like to schedule…" aria-label="Message LabPal"></textarea>
           <div class="composer-tools">
@@ -122,6 +123,7 @@
         <div><h2>Negotiation</h2><p id="meetingStatsLine"></p></div>
         <button class="btn-ghost" id="reportOutageBtn" hidden>Report downtime</button>
       </div>
+      <p id="outageReceipt" class="tl-desc" role="status" hidden></p>
       <div id="negEmpty" class="blank">
         <span data-icon="branches"></span><h3>No conflicts to review</h3>
         <p>When requests overlap, you’ll see how LabPal coordinates them here.</p>
