@@ -37,7 +37,9 @@ const LabIntake = (() => {
     // ("not Wednesday") or guess a different name from its sound.
     for (const unit of [day, time, number + '\\s*(?:hours?|hrs?)', 'morning|afternoon']) {
       const pair = new RegExp('\\b(?:' + unit + ')\\b' + repair + '(?:on |at )?(' + unit + ')\\b', 'gi');
-      s = s.replace(pair, '$1');
+      // A second repair may refer to the value that survived the first.
+      let before;
+      do { before = s; s = s.replace(pair, '$1'); } while (before !== s);
     }
     s = s.replace(new RegExp('\\b' + number + repair + '(' + number + ')\\s+(hours?|hrs?)\\b', 'gi'), '$1 $2')
       .replace(new RegExp('\\b(' + intro + ') ' + nameWord + repair + '(?:' + intro + ' )?(' + nameWord + ')(?=[,.!?]| (?:and|I|not)\\b|$)', 'giu'), '$1 $2')
@@ -63,6 +65,18 @@ const LabIntake = (() => {
   }
 
   function schedulingGuard(text) {
+    text = cleanSpeech(text);
+    if (/\b\d{1,2}:(?!00|30)\d{2}\b|\b\d{1,2}:(?!00|30)\d{2}[ap]m\b/i.test(text))
+      return 'Please choose a time on the hour or half hour. I haven’t rounded your time.';
+    if (/\b(?:not asking (?:you )?to|(?:don['’]t|do not|no longer) need|not looking to|not planning to)\b/i.test(text))
+      return 'I left the calendar and any open draft unchanged. What would you like to do instead?';
+    if (/\b(?:hours?|minutes?|hrs?|mins?)\s+or\s+(?:maybe )?\w+\s+(?:hours?|minutes?|hrs?|mins?)\b|(?:\d+|one|two|three|four)\s+or\s+\w+\s+(?:hours?|minutes?)\b/i.test(text))
+      return 'Which single duration should I use?';
+    if (new RegExp('\\b('+day+')\\b.*\\b(?:can[’\\x27]t|cannot|can no longer) (?:do|make|come on) \\1\\b','i').test(text))
+      return 'That day sounds unavailable. Which day would work instead?';
+    if (/\b(?:this week|week 1)\b/i.test(text) && /\b(?:next week|week 2|next \w+day)\b/i.test(text)
+        || /\b\w+day\b.*\b\w+day (?:next week|week 2)\b/i.test(text) && !/\b(?:next week|week 2)\b.*\b\w+day\b/i.test(text))
+      return 'Please clarify which week each date belongs to. Let’s plan one week at a time.';
     if (/\b(?:do not|don['’]t|never|please avoid|no need to|not going to|don['’]t want to|do not want to)\s+(?:actually |please )?(?:book|reserve|schedule|cancel|move|change|repeat|reschedule|use)\b/i.test(text))
       return 'I left the calendar and any open draft unchanged. What would you like to do instead?';
     if (/\bor\b/i.test(text) && /\b(?:book|reserve|need|use|schedule|move)\b/i.test(text) &&
@@ -81,11 +95,33 @@ const LabIntake = (() => {
     const corrected = new RegExp('\\b'+day+'\\s+'+atTime+repair+'(?:on )?('+day+'\\s+'+atTime+')\\b','gi');
     const hours = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
     const spokenClock = new RegExp('(?<!:)\\b(half past )?('+hours.slice(1).join('|')+'|\\d{1,2})\\s+(?:in the (morning|afternoon)|(am|pm))\\b','gi');
-    return cleanSpeech(raw).replace(corrected,'$1')
+    const phrase = cleanSpeech(raw)
+      .replace(/\ba couple of hours\b/gi,'2 hours')
+      .replace(/\bat (\w+) on (\w+day) (morning|afternoon)\b/gi,'on $2 at $1 in the $3')
+      .replace(new RegExp('\\b('+hours.slice(1).join('|')+'|\\d{1,2}) thirty(?: in the (morning|afternoon)| (am|pm))\\b','gi'),
+        (_,h,period,ap)=>(Number(h)||hours.indexOf(h.toLowerCase()))+':30 '+(ap || (period.toLowerCase()==='morning'?'am':'pm')))
+      .replace(corrected,'$1')
       .replace(spokenClock,(_,half,h,period,ap)=>{
         const n=Number(h)||hours.indexOf(h.toLowerCase());
         return n+(half?':30':'')+' '+(ap || (period.toLowerCase()==='morning'?'am':'pm'));
       })
+      .replace(/\bI (?:can['’]t|cannot) start until\b/gi,'not before');
+    // Bind an explicit final replacement to the only matching field.
+    let request = cleanSpeech(phrase);
+    const fix = request.match(/[.,]\s*(?:actually[,. ]+)?(?:scratch that[,. ]+)?make (?:it|that) (.+?)[.?!]*$/i);
+    if (fix) {
+      const lead = request.slice(0,fix.index);
+      const duration = '(?:an?|ninety|thirty|sixty|'+number+')\\s+(?:hours?|minutes?)';
+      const dateTime = '(?:'+day+'\\s+'+atTime+'|'+atTime+' on '+day+')';
+      for (const field of [duration,dateTime,time,day]) {
+        const re = new RegExp('\\b'+field+'\\b','gi');
+        if (new RegExp('^'+field+'$','i').test(fix[1]) && lead.match(re)?.length===1) {
+          request = lead.replace(re,fix[1]);
+          break;
+        }
+      }
+    }
+    return request
       .replace(/^(?:hey |hi )?labpal[,!.\s]+(?=(?:can|could|would|please|show|give|book|i need)\b)/i,'')
       .replace(/^(?:please )?(?:(?:can|could|may|would) (?:i|we) (?:get|grab|have|use|reserve|book)|(?:can|could|would) you (?:pencil me in for|book|reserve))\s+/i,'I need ')
       .replace(/\bI (?:can['’]t|cannot) (?:make it|come|start) before\b/gi,'not before')
@@ -150,7 +186,7 @@ const LabIntake = (() => {
       if (result.get(key)?.excluded) continue;
       const w = {day:key, excluded, start:8, end:18, description:''};
       result.set(key, w);
-      const part = after.match(/^\s*,?\s*(?:(?:at|from|in the|for)\s+)?(all day|full[- ](?:day|time)|morning|afternoon|am\b|pm\b|\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\d{1,2}:\d{2})/i)?.[1]
+      const part = after.replace(/^\s*(?:next week|week [12])\b/i,'').match(/^\s*,?\s*(?:(?:at|from|in the|for)\s+)?(all day|full[- ](?:day|time)|morning|afternoon|am\b|pm\b|\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\d{1,2}:\d{2})/i)?.[1]
         || before.match(/\b(all day|full[- ](?:day|time)|morning|afternoon|\d{1,2}(?::\d{2})?\s*(?:am|pm))\s+on\s*$/i)?.[1];
       if (!part) continue;
       if (/^(?:all|full)/i.test(part)) {
@@ -175,7 +211,7 @@ const LabIntake = (() => {
   // Transcripts often have a greeting, a goal and then a question, with
   // neither a sentence boundary nor a question mark.
   function planningHelp(text) {
-    const asksForInputs = /\b(?:what|which)(?: else)?(?: (?:details|information|info|inputs?|data|things))? (?:do|would|will|did) you (?:need|require|want)\b/i.test(text)
+    const asksForInputs = /\bwhat (?:else )?you (?:need|require) from (?:me|us)\b/i.test(text) || /\b(?:what|which)(?: else)?(?: (?:details|information|info|inputs?|data|things))? (?:do|would|will|did) you (?:need|require|want)\b/i.test(text)
       || /\bwhat(?: else)?(?: (?:details|information|info|inputs?|data))? (?:(?:should|can|must|shall) (?:I|we)|do (?:I|we) need to) (?:provide|share|send|tell|give|enter|prepare)\b/i.test(text)
       || /\b(?:what (?:information|details|inputs?) (?:are|is) (?:required|needed)|how (?:do|can|should) (?:I|we) (?:book|schedule|plan|reserve|get started))\b/i.test(text);
     const generalGoal = /\b(?:plan(?:ning)?|schedul(?:e|ing)|book(?:ing)?|organize|arrange) (?:an? |the |my |our )?(?:experiments?|lab work|lab time|sessions?|week)\b/i.test(text)
@@ -308,6 +344,7 @@ const LabIntake = (() => {
     const device = resource(details, catalog, follow && !previous.device);
     const timeHint = details.match(/\b(?:morning|afternoon|all day|\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})\b/i)?.[0];
     if (follow && !device && !hours.length && !periods.length && !timeHint && !purpose) return null;
+    if (periods.some(w=>w.invalid)) return {clarify:'Please choose a start between 08:00 and 17:30 on a half-hour boundary.'};
     // Leave fully specified single requests to the standard parser, preserving
     // the user's exact wording for Edit and any additional constraints.
     if (!follow && !purpose && periods.length === 1 && periods[0].description && device && hours.length && !generic && !(Object.keys(bounds).length && /morning|afternoon/.test(periods[0].description)) && !/\bmy (?:schedule|timetable)\b/i.test(text)) return null;

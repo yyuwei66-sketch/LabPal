@@ -166,7 +166,85 @@ async function checkSpokenRequests() {
   console.log('PASS: 19 conversational cases, open draft preservation, shared availability and downtime');
 }
 
+async function checkCorrections() {
+  const cases = [
+['Hey LabPal, my name is Sylvia, no, I mean Sophia, and I need the HPLC on Monday, sorry, Tuesday, actually Thursday at 10 am for one hour.'],
+['I need the scanner on Tuesday at 9 am, no, 10 am, sorry 11 am for one hour.'],
+['I need the scanner for one hour, actually two hours, sorry, three hours on Wednesday at noon.'],
+["I don't need the scanner on Tuesday at 9 am for an hour."],
+["I'm not asking you to book the scanner on Tuesday at 9 am for one hour."],
+["I need the HPLC on Monday at 9 am for one hour and on Thursday next week at 10 am for one hour."],
+['Can I use the microscope from 9:30 to 11 am next Monday?'],
+["I'm Sophia and I need the HPLC on Tuesday at 2 pm for an hour."],
+["My name's Sophia. Could you book the scanner for an hour on Tuesday at ten thirty in the morning?"],
+["I need a scanner for two hours on Monday at three in the afternoon, no, at four in the afternoon."],
+["I need the HPLC on Monday for an hour","actually Tuesday instead", "at 10 am"],
+["I need the scanner for one hour on Tuesday at 10 am", "actually make that 11 am"],
+["I need a scanner for Tuesday for two hours", "I can't start until 10 am, and I need to be done by 2 pm.", "Show me some options"],
+["Show me three options for the scanner on Tuesday for 1 hour","not the first, the second one please"],
+["I need the scanner Tuesday at 10 am for one hour.","actually I can't come before noon."],
+["Could you book the HPLC for ninety minutes on Wednesday at 10:30 am?"],
+["I need a scanner for one hour on Tuesday at 10 am", "don't cancel that", "What is my schedule?"],
+["Can I use the HPLC on Tuesday from 9 to 11 am?"],
+["Hello LabPal, my name is Sophia. I need to use the lab for the Membrane A experiment."],
+["I need the scanner for an hour at 2 pm on Monday. Actually, scratch that. Make it Wednesday at 11 am."],
+["I need the scanner on Tuesday at 9 am for one hour or two hours."],
+["I need the scanner Friday at 9:15 am for an hour."],
+["Can you tell me what you need from me to book the scanner?"],
+["I need the scanner for an hour on Tuesday at 10 am. Actually make it 90 minutes."],
+["Show me three options for the scanner on Tuesday for 1 hour", "the second one, actually I meant the first one"],
+["Show me options for the scanner for 1 hour on Tuesday", "not Tuesday, Wednesday please"],
+["I need the scanner on Monday at 10 am for one hour", "Can you make it half an hour later?"],
+["Hi LabPal, this is Sophia. Could you give me some options for the HPLC on Tuesday for 2 hours?"],
+["I need the scanner next Wednesday morning for an hour. Samples ready Tuesday at 3 pm this week."],
+["I need the scanner on Tuesday at 11 am for 1 hour. Finish by 12 pm.", "Make it 12 pm instead."],
+["Could I grab the HPLC for an hour at ten on Tuesday morning?"],
+["I need the scanner on Monday at 9 am for an hour. I can't do Monday."],
+["I need the scanner at 2 pm Tuesday for a couple of hours."],
+["Show me some times for the scanner for an hour on Tuesday", "the 12:30 one please"],
+];
+  const expected = {
+    0:[3,'10:00',1], 1:[1,'11:00',1], 2:[2,'12:00',3], 6:[5,'09:30',1.5],
+    7:[1,'14:00',1], 8:[1,'10:30',1], 9:[0,'16:00',2], 10:[1,'10:00',1],
+    11:[1,'11:00',1], 12:[1,undefined,2], 13:[1,'12:30',1], 14:[1,undefined,1],
+    15:[2,'10:30',1.5], 16:[1,'10:00',1], 17:[1,'09:00',2], 19:[2,'11:00',1],
+    23:[1,'10:00',1.5], 24:[1,'08:00',1], 25:[2,undefined,1], 26:[0,'10:30',1],
+    27:[1,undefined,2], 29:[1,'11:00',1], 30:[1,'10:00',1], 32:[1,'14:00',2], 33:[1,'12:30',1]
+  };
+  for (const [i,turns] of cases.entries()) {
+    const agent = createWorkspaceState().getAgent('agent_1');
+    let last, old;
+    for (const text of turns) {
+      old = agent.pendingProposal?.id;
+      last = (await agent.consult(text,{},[],m=>localParseUtterance(agent,m,{},[]),undefined,old)).consultation;
+      assert.equal(agent.profile.tasks.length,0,text);
+    }
+    const draft = agent.pendingProposal;
+    if ([0,7,8,18,27].includes(i)) assert.equal(agent.profile.name,'Sophia');
+    if (!expected[i]) {
+      assert.equal(draft,null,turns.join(' / '));
+      assert.match(last.reply,/unchanged|which|choose|tell me|day|week/i);
+      continue;
+    }
+    assert.equal(draft.items.length,1);
+    const item = draft.items[0];
+    assert.equal(item.device, /HPLC/i.test(turns[0]) ? 'HPLC' : i===6 ? 'Microscope' : 'Scanner');
+    assert.deepEqual([item.day,item.from,item.hours],expected[i],turns.join(' / '));
+    if (i===12) assert.deepEqual(draft.choices.options,[24,26,28]);
+    if (i===14) assert.ok(draft.choices.options.every(n=>n>=28));
+    if (i===29) { assert.equal(old,draft.id); assert.match(last.reply,/limits/); }
+    if (i===11) {
+      assert.throws(()=>agent.checkDraft(old),/no longer current/);
+      agent.confirmProposal();
+      assert.equal(agent.profile.tasks.length,1);
+      assert.equal(agent.profile.tasks[0].preferred,26);
+    }
+  }
+  console.log('PASS: 34 speech and context cases, including draft replacement and confirmation');
+}
+
 async function check() {
+  await checkCorrections();
   await checkSpokenRequests();
   for (const phrase of ['Hi love pal','Hi, Love Pal!', 'Hey lap pal','Hello Lab Paul','HI LOVEPAL','Hi, LabPal', 'Hi lab-pal']) {
     const clean = intake.cleanSpeech(phrase);

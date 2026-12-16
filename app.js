@@ -797,7 +797,7 @@
     try {
       let message = clean;
       // A standalone paraphrase cannot see the agent's unfinished booking.
-      const contextual = appState.viewer.awaitingDetails || selecting || LabIntake.schedulingGuard(clean) || LabIntake.availabilityQuestion(clean) || A.optionRequest(clean) || /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(clean) || /\btomorrow\b/i.test(clean)
+      const contextual = appState.viewer.awaitingDetails || selecting || (pending && !revisionOf) || LabIntake.planningHelp(clean) || LabIntake.schedulingGuard(clean) || LabIntake.availabilityQuestion(clean) || A.optionRequest(clean) || /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(clean) || /\btomorrow\b/i.test(clean)
         || Object.keys(LabIntake.limits(A.normalizeIntake(LabIntake.spokenRequest(clean))).values).length > 0;
       if (!contextual && !LabIntake.isGreeting(clean) && (reviewKey || (liveCall && hasLiveServer))) {
         const r = await fetch('/api/understand', {method:'POST',redirect:'error',

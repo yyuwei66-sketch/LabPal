@@ -276,7 +276,9 @@ const LabAgents = (() => {
   // Resolve only a complete selection. Alternatives, negations and unknown
   // times must never be converted to an ordinal by a language model.
   function slotChoice(text, options = []) {
-    const correction = options.length && text.length < 180 && text.match(/^(.+?)\s*[,–—-]?\s+(?:sorry|actually|i mean|make that|no i meant)[,\s]+(.+)$/i);
+    const contrast = options.length && text.match(/^not (?:the )?(first|second|third)(?: one)?[, ]+(?:but )?(?:the )?(first|second|third)(?: one)?(?: please)?[.!]?$/i);
+    if (contrast) return contrast[1] === contrast[2] ? -1 : slotChoice(contrast[2],options);
+    const correction = options.length && text.length < 180 && text.match(/^(.+?)\s*[,–—-]?\s+(?:sorry|actually(?: i meant)?|i meant?|make that|no i meant)[,\s]+(.+)$/i);
     if (correction) {
       const previous = slotChoice(correction[1],options);
       if (previous !== null) return slotChoice(correction[2],options) ?? -1;
@@ -299,7 +301,7 @@ const LabAgents = (() => {
       const target = /earliest|早/.test(q) ? Math.min(...options) : Math.max(...options);
       return options.indexOf(target);
     }
-    const time = q.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
+    const time = q.replace(/ (?:one|slot)$/,'').match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/);
     if (time && (time[2] || time[3])) {
       const h = Number(time[1]), m = Number(time[2] || 0);
       if ((time[3] && (!h || h>12)) || ![0,30].includes(m)) return -1;
@@ -421,17 +423,20 @@ const LabAgents = (() => {
       return {task,fits};
     }
 
-    _timeOptions(item, slots, catalog, intent, anchor, chooseFirst = false) {
+    _timeOptions(item, slots, catalog, intent, anchor, chooseFirst = false, exact = null) {
       const {task:t,fits} = this._slotSearch(item, slots, catalog);
       const base = item.day * E.perDay;
       const earliest = Math.max(base, t.ready ?? 0, item.afterLunch ? base+10 : 0);
       const end = Math.min(base + E.perDay, t.deadline ?? E.horizon);
       const available = [];
       for (let n = earliest; n+t.duration <= end; n++) {
+        if (exact != null && n !== exact) continue;
         if (intent === 'earlier' && n >= anchor || intent === 'later' && n <= anchor) continue;
         if (n === item.original && intent !== 'lunch' || !fits(n)) continue;
         available.push(n);
       }
+      if (!available.length && exact != null) return {intent:'ask',items:[],source:'local',
+        readback:'That time is unavailable or outside your limits. Your draft is unchanged. Would you like other time options?'};
       if (!available.length) return {intent:'ask',items:[],source:'local',readback:
         'No ' + (intent === 'lunch' ? 'after-lunch' : intent === 'options' ? 'available' : intent) + ' slot fits on ' + DAY_NAMES[item.day] +
         ' within your limits and current availability.' + (this.pendingProposal ? ' Your previous draft is still open.' : '') + ' Your calendar is unchanged.'};
@@ -441,7 +446,7 @@ const LabAgents = (() => {
       const options = intent==='options' && available.length>3
         ? [available[0],available[Math.floor(available.length/2)],available.at(-1)] : available.slice(0,3);
       const details = [t.device + (item.task ? ' ('+t.id+') · '+formatSlot(item.original,t.duration) : ''),
-        item.title && item.title !== t.device ? item.title : '', item.hours ? item.hours+'h' : '',
+        item.title && item.title !== t.device && item.title !== t.device+' session' ? item.title : '', item.hours ? item.hours+'h' : '',
         item.afterLunch || t.ready != null ? 'earliest start '+formatSlot(earliest) : '',
         t.deadline != null ? 'finish by '+DAY_NAMES[Math.floor((t.deadline-1)/20)]+' '+E.at((t.deadline-1)%20+1) : '',
         t.deps.length ? 'after '+t.deps.join(', ') : ''].filter(Boolean).join(' · ');
@@ -464,6 +469,56 @@ const LabAgents = (() => {
       const list = options.map((n,i) => (i+1)+'. '+formatSlot(n,duration)).join('\n');
       return {intent:next.kind, requestText, items:[next], source:'local', readback:listAll ? prompt+'\n'+list : prompt,
         choices:{options,selected,duration,details,prompt}};
+    }
+
+    // Only a complete correction to one unconfirmed booking may replace it.
+    // Reuse the option search to check the revised draft against the live calendar.
+    _reviseTime(text, slots, catalog) {
+      const draft = this.pendingProposal;
+      if (draft?.items.length !== 1 || draft.items[0].kind !== 'add_task') return null;
+      const item = clone(draft.items[0]);
+      const q = normalizeIntake(intake.spokenRequest(text))
+        .replace(/^(?:(?:actually|sorry|please|can you|could you|i meant?|make (?:that|it))[, ]+)+/i,'')
+        .replace(/(?: instead| please|[.!?])+$/gi,'');
+      const day = q.match(/^(?:not (\w+day)[, ]+(?:but )?)?(?:on )?((?:Monday|Tuesday|Wednesday|Thursday|Friday)(?: next week| this week)?)(?: at (.+))?$/i);
+      const length = q.match(/^(?:for )?(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)(?: (later|earlier))?$/i);
+      const clock = (day?.[3] || q).match(/^(?:at )?(\d{1,2})(?::(00|30))?\s*(am|pm)?$/i);
+      const ask = readback => ({intent:'ask',items:[],source:'local',readback});
+      const invalid = () => ask('Please check the day, time and duration. Your current draft is unchanged.');
+      let offset = item.from == null ? null : parseHalfHour(item.from);
+      if (day) {
+        if (day[1] && intake.windows(day[1])[0]?.day !== item.day%5 || day[3] && !clock) return invalid();
+        item.day = intake.windows(day[2])[0].day + (item.day>=5 && !/week/i.test(day[2]) ? 5 : 0);
+      }
+      if (clock) {
+        if (!day && draft.choices && slotChoice(text,draft.choices.options) !== null) return null;
+        if (!clock[2] && !clock[3]) return day ? invalid() : null;
+        const w = intake.windows('Monday at '+clock[0].replace(/^at /i,''))[0];
+        if (w.invalid || !w.description) return invalid();
+        offset = (w.start-8)*2;
+      } else if (length) {
+        const n = Number(length[1]);
+        if (!Number.isInteger(n*2) || n<=0 || n>10) return invalid();
+        if (!length[2]) item.hours = n;
+        else if (offset == null) return ask('Which start time should I shift? Please choose an option first.');
+        else offset += n * (/later/i.test(length[2]) ? 2 : -2);
+      } else if (!day) {
+        const bounds = intake.limits(q,{},[{day:item.day}]);
+        if (bounds.clarify) return ask(bounds.clarify);
+        const {ready,deadline,deps} = bounds.values;
+        if (bounds.text || ready == null && deadline == null && !deps) return null;
+        if (ready != null) item.ready = Math.max(item.ready ?? 0,ready);
+        if (deadline != null && (!item.by || deadline <= item.by.day*20+parseHalfHour(item.by.time))) {
+          if (deadline<=0) return invalid();
+          item.by = {day:Math.floor((deadline-1)/20),time:E.at((deadline-1)%20+1)};
+          item.hard = true;
+        }
+        if (deps) item.deps = [...new Set([...(item.deps||[]),...deps])];
+        offset = null;
+      }
+      if (offset != null && (offset<0 || offset+item.hours*2>E.perDay)) return invalid();
+      return this._timeOptions(item,slots,catalog,'options',undefined,offset!=null,
+        offset==null ? null : item.day*E.perDay+offset);
     }
 
     _openTimes(plan, slots, catalog) {
@@ -568,7 +623,14 @@ const LabAgents = (() => {
         const parsed = {intent:'ask',source:'local',items:[],readback:guard};
         return {consultation:this.receiveConsultation(parsed,text,revisionOf,continuationOf),parsedSource:'local'};
       }
-      const requestOptions = !revisionOf && optionRequest(text);
+      const cleaned = intake.cleanSpeech(text);
+      const intro = !revisionOf && intake.introduction(cleaned.replace(/^(?:Hi LabPal[,!. ]+)?(?:I['’]m|[Tt]his is) ([A-Z][a-z]+)(?:[,.] | and )(?=(?:I need|[Cc]an |[Cc]ould |I want|[Ss]how )\b)/,'My name is $1. '));
+      const requestOptions = !revisionOf && optionRequest(intro?.rest || text);
+      const change = !revisionOf && this._reviseTime(text,slots,catalog);
+      if (change) {
+        if (continuationOf) this.checkDraft(continuationOf);
+        return {consultation:this.receiveConsultation(change,text,this.pendingProposal.id),parsedSource:'local'};
+      }
       const follow = followUpIntent(text) || (this.chooseFor && /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(text.trim()) && this.chooseFor);
       const draft = this.pendingProposal;
       const selection = !revisionOf && !follow && (draft?.choices || !this.scheduleContext) ? slotChoice(text,draft?.choices?.options) : null;
@@ -593,12 +655,11 @@ const LabAgents = (() => {
       }
       this.chooseFor = null;
       this.followUpTask = null;
-      const cleaned = intake.cleanSpeech(text);
-      const intro = !revisionOf && intake.introduction(cleaned.replace(/^I['’]m ([A-Z][a-z]+)[,.]\s+(?=(?:I need|Can I|Could I|I want)\b)/,'My name is $1. '));
       const simple = intro && (!intro.rest || /^(?:I|my|what|when|can|could|show|tell|please|how|book|schedule|need|here|let|want|Monday|Tuesday|Wednesday|Thursday|Friday)\b/i.test(intro.rest));
       const body = requestOptions || (simple ? intro.rest : text);
       let previous = revisionOf ? null : this.scheduleContext;
       let requestText = normalizeIntake(/\b(?:move|cancel|repeat|reschedule|change|delete)\b/i.test(body) ? intake.cleanSpeech(body) : intake.spokenRequest(body));
+      if (previous) requestText = requestText.replace(/^(?:actually|sorry|make it)[, ]+(\w+day(?: next week)?)(?: instead)?[.!]?$/i,'$1');
       const dayReply = previous?.retryDay && requestText.match(/^(?:on )?(Monday|Tuesday|Wednesday|Thursday|Friday)( next week)?[.!]?$/i);
       if (dayReply) requestText = previous.retryDay.replace(/\btomorrow\b/gi, dayReply[1]) + (dayReply[2] || '');
       const relative = intake.resolveTomorrow(requestText, labStart, today);
@@ -616,6 +677,8 @@ const LabAgents = (() => {
       else if (relative.clarify) parsed = {clarify:relative.clarify,
         context:relative.retryDay && booking && !edit ? {periods:[], retryDay:requestText} : null};
       else if (constraints.clarify) parsed = {clarify:constraints.clarify};
+      else if (!core && previous && Object.keys(constraints.values).length)
+        parsed = {context:{...previous}, clarify:'I have your time limits. What start time works, or should I show options?'};
       else if (simple && !body) {
         parsed = { intent:'chat', items:[], readback:'I’ll call you ' + intro.name + '. ' +
           (previous?.prompt || (this.pendingProposal ? 'Your draft is still ready to review.' : 'What would you like to schedule?')) };
@@ -692,7 +755,7 @@ const LabAgents = (() => {
       const prompt = parsed.clarify;
       if (!/^Member \d+$/i.test(first) && ((simple && body) || parsed.context !== undefined || parsed.requestText)) {
         const field = parsed.clarify ? 'clarify' : 'readback';
-        if (parsed[field]) parsed[field] = first + ', ' + parsed[field].replace(/^Your |^Nothing |^Please |^Which |^How |^What |^To plan |^Draft:/, word =>
+        if (parsed[field]) parsed[field] = first + ', ' + parsed[field].replace(/^Your |^Nothing |^Please |^Choose |^Which |^How |^What |^To plan |^Draft:/, word =>
           word === 'Draft:' ? 'here’s the draft:' : word.toLowerCase());
       }
       const consultation = this.receiveConsultation(parsed, text, revisionOf,
