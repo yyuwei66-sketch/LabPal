@@ -118,7 +118,8 @@ function setup(catalog = []) {
   }
 
   const limited = setup();
-  for (const correction of ["Oh, actually, my samples won't be ready until 10:00. Can you change that?",
+  for (const correction of ["Actually. My samples won't be ready until 10:00. Can you change that?",
+    "Oh, actually, actually, my samples won't be ready until 10:00. Can you change that?",
     "Actually, my samples won’t be ready until ten. Could you update it?"]) {
     const speech = setup();
     const original = await speech.say('I need the HPLC for one hour on Tuesday at 9 am.');

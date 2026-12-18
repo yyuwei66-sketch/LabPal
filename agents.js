@@ -487,7 +487,7 @@ const LabAgents = (() => {
       const item = clone(draft.items[0]);
       const q = normalizeIntake(intake.spokenRequest(text))
         .replace(/[,.!? ]+(?:can|could|would) you (?:please )?(?:change|update|adjust|move|revise|reschedule) (?:it|that|this|the draft)(?: please)?[.!? ]*$/i,'')
-        .replace(/^(?:(?:oh|actually|wait|let['’]s|sorry|please|can you|could you|i meant?|make (?:that|it))[, ]+)+/i,'')
+        .replace(/^(?:(?:oh|actually|wait|let['’]s|sorry|please|can you|could you|i meant?|make (?:that|it))[,!.? ]+)+/i,'')
         .replace(/(?: instead| please|[.!?])+$/gi,'');
       const day = q.match(/^(?:not (\w+day)[, ]+(?:but )?)?(?:on )?((?:Monday|Tuesday|Wednesday|Thursday|Friday)(?: next week| this week)?)(?: at (.+))?$/i);
       const length = q.match(/^(?:for )?(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)(?: (later|earlier))?$/i);
