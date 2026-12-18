@@ -118,6 +118,22 @@ function setup(catalog = []) {
   }
 
   const limited = setup();
+  for (const correction of ["Oh, actually, my samples won't be ready until 10:00. Can you change that?",
+    "Actually, my samples won’t be ready until ten. Could you update it?"]) {
+    const speech = setup();
+    const original = await speech.say('I need the HPLC for one hour on Tuesday at 9 am.');
+    const revised = await speech.say(correction);
+    const item = revised.proposal?.items[0];
+    assert.equal(item?.from, '10:00', revised.reply);
+    assert.equal(item.ready,24);
+    assert.equal(item.day,1);
+    assert.equal(item.hours,1);
+    assert.equal(item.device,'HPLC');
+    assert.throws(()=>speech.member(1).checkDraft(original.proposal.id));
+    assert.equal(speech.member(1).profile.tasks.length,0);
+    speech.confirm();
+    assert.deepEqual(Object.values(speech.plan().finalSlots),[24]);
+  }
   const first = await limited.say('I need HPLC on Tuesday at 9 am for one hour. Samples ready Tuesday at 9 am. Finish by Tuesday at 11 am.');
   assert.ok(first.requiresConfirm,first.reply);
   limited.confirm();

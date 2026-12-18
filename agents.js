@@ -486,7 +486,8 @@ const LabAgents = (() => {
       if (draft?.items.length !== 1 || draft.items[0].kind !== 'add_task') return null;
       const item = clone(draft.items[0]);
       const q = normalizeIntake(intake.spokenRequest(text))
-        .replace(/^(?:(?:actually|wait|let['’]s|sorry|please|can you|could you|i meant?|make (?:that|it))[, ]+)+/i,'')
+        .replace(/[,.!? ]+(?:can|could|would) you (?:please )?(?:change|update|adjust|move|revise|reschedule) (?:it|that|this|the draft)(?: please)?[.!? ]*$/i,'')
+        .replace(/^(?:(?:oh|actually|wait|let['’]s|sorry|please|can you|could you|i meant?|make (?:that|it))[, ]+)+/i,'')
         .replace(/(?: instead| please|[.!?])+$/gi,'');
       const day = q.match(/^(?:not (\w+day)[, ]+(?:but )?)?(?:on )?((?:Monday|Tuesday|Wednesday|Thursday|Friday)(?: next week| this week)?)(?: at (.+))?$/i);
       const length = q.match(/^(?:for )?(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)(?: (later|earlier))?$/i);
@@ -523,7 +524,13 @@ const LabAgents = (() => {
           item.hard = true;
         }
         if (deps) item.deps = [...new Set([...(item.deps||[]),...deps])];
-        offset = null;
+        // Keep a later preference. For a delayed sample, propose the first feasible
+        // start on the draft day and require a new confirmation.
+        if (ready != null && offset != null && /\b(?:samples?|specimens?|materials?)\b/i.test(q)) {
+          const preferred = item.day * E.perDay + offset;
+          if (preferred < item.ready)
+            return this._timeOptions(item,slots,catalog,'options',undefined,true);
+        } else offset = null;
       }
       if (offset != null && (offset<0 || offset+item.hours*2>E.perDay)) return invalid();
       return this._timeOptions(item,slots,catalog,'options',undefined,offset!=null,
