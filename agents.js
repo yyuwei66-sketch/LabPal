@@ -61,7 +61,7 @@ const LabAgents = (() => {
     // 2. Normalized core-term match (e.g. "PCR machine" <-> "PCR", "3D print rig" <-> "3D Printer")
     for (const existing of existingCatalog) {
       const exNorm = norm(existing);
-      if (exNorm && targetNorm && (exNorm === targetNorm || (exNorm.length >= 3 && targetNorm.includes(exNorm)) || (targetNorm.length >= 3 && exNorm.includes(targetNorm)))) {
+      if (exNorm && targetNorm && exNorm === targetNorm) {
         return existing;
       }
     }
@@ -70,6 +70,7 @@ const LabAgents = (() => {
     const ACRONYMS = new Set(['hplc', 'nmr', 'pcr', 'qpcr', 'gc-ms', 'lc-ms', 'xrd', 'sem', 'tem', 'ftir', 'uv-vis', 'gpu', 'tpu', 'cnc', 'afm', 'epr', 'icp-ms', 'dsc', 'tga', '3d']);
     const formatted = cleaned.split(' ').map(word => {
       const low = word.toLowerCase();
+      if (low === 'qpcr') return 'qPCR';
       if (ACRONYMS.has(low)) return low === 'uv-vis' ? 'UV-Vis' : low.toUpperCase();
       if (/^[A-Z0-9-]{2,}$/.test(word)) return word;
       return word.charAt(0).toUpperCase() + word.slice(1);
@@ -84,16 +85,10 @@ const LabAgents = (() => {
   function extractOpenDevice(clause, sharedDevices = []) {
     const raw = String(clause || '').trim().replace(/\bneed\s+to\s+(?=book\b|reserve\b|use\b|access\b|operate\b)/gi, '');
     if (intake.planningHelp(raw)) return null;
-    const lower = raw.toLowerCase();
-
-    // 1. Match against already-discovered Dynamic Public Equipment Catalog (including synonyms)
-    for (const existing of sharedDevices) {
-      const exLow = existing.toLowerCase();
-      const core = exLow.replace(/\b(machine|instrument|system|rig|unit|device|station|spectrometer|thermal cycler|cluster)\b/g, '').trim();
-      if (lower.includes(exLow) || (core.length >= 3 && new RegExp(`\\b${core.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower))) {
-        return existing;
-      }
-    }
+    // Identify explicit numbered units before testing catalog names or aliases.
+    const unit = raw.match(/\b(?:use|book|reserve|need|using|on)\s+(?:(?:the|a|an)\s+)?([a-z0-9][\w-]*(?:\s+[a-z][\w-]*){0,2}\s+\d+)(?=\s+(?:for|on|at|from|by|Monday|Tuesday|Wednesday|Thursday|Friday)\b|[.,!?]|$)/i);
+    if (unit && !intake.invalidResource(unit[1]) && /[a-z]/i.test(unit[1]) && !/\b(?:at|day|week|hours?|from|on|for)\b/i.test(unit[1]))
+      return canonicalizeDevice(unit[1], sharedDevices);
 
     // 2. Open-domain linguistic patterns ("on the <X>", "use/need/book the <X>", "4 hours on <X>")
     const patterns = [
@@ -118,6 +113,9 @@ const LabAgents = (() => {
       const candidate = bare[1].replace(/^(?:the|a|an|my|our)\s+/i, '').trim();
       if (!intake.invalidResource(candidate) && !BAD_DEVICE_WORDS.test(candidate)) return canonicalizeDevice(candidate, sharedDevices);
     }
+
+    const known = intake.namedDevices(raw,sharedDevices);
+    if (known.length === 1) return known[0];
 
     // 4. Recognize common scientific / engineering / compute nouns anywhere in clause
     const generalEquip = raw.match(/\b(3D\s*printer|laser\s*cutter|CNC(?:\s*mill)?|GPU(?:\s*cluster|\s*node|\s*server)?|oscilloscope|wind\s*tunnel|confocal\s*microscope|electron\s*microscope|optical\s*microscope|microscope|PCR(?:\s*machine|\s*thermal\s*cycler)?|qPCR|centrifuge|autoclave|incubator|flow\s*cytometer|fume\s*hood|rotary\s*evaporator|rotavap|HPLC|GC-MS|LC-MS|UV-Vis(?:\s*spectrometer)?|FTIR|NMR|XRD|SEM|TEM|spectrometer|glovebox|cleanroom\s*bay)\b/i);
@@ -292,6 +290,7 @@ const LabAgents = (() => {
     }
     const q = text.toLowerCase().trim().replace(/^hi labpal[,\s]+/,'').replace(/[.?!。！？，,]+$/, '').replace(/\s+/g,' ')
       .replace(/\b([ap])\.m\.?/g,'$1m').replace(/,? please$/, '')
+      .replace(/^(?:(?:actually|wait|okay|sorry)[, ]+)+/, '')
       .replace(/^(?:please |i(?:'|’)ll |i will |i would like |i(?:'|’)d like |let(?:'|’)s |can i |can we )+/, '')
       .replace(/^(?:choose|pick|take|have|go with|use|select|prefer|i prefer|i want|make it|book|try) /,'')
       .replace(/^(?:the |at )+/,'').replace(/ (?:instead|works for me)$/, '')
@@ -327,6 +326,8 @@ const LabAgents = (() => {
   }
 
   function optionRequest(text) {
+    const tail = text.match(/^(.+?)[.,!? ]+(?:(?:can|could|would) you |please )?(?:show|give|find|suggest|list)(?: me)? (?:some |three |3 |a few )?(?:available |free |time )?(?:times|time options|options|slots)(?: please)?[.?!]*$/i);
+    if (tail && /\b(?:need|use|book|reserve|hours?|minutes?)\b/i.test(tail[1])) return tail[1];
     const match = text.match(/^(?:(?:can|could|would) you |please )?(?:show|give|find|suggest|list)(?: me)? (?:some |three |3 |a couple of |a few )?(?:available |free )?(?:time )?(?:options|slots|times) for (.+)$/i);
     if (!match || !/\b(?:hours?|hrs?|minutes?|mins?|monday|tuesday|wednesday|thursday|friday)\b/i.test(match[1])) return null;
     return 'I need ' + match[1].replace(/[?!.]+$/,'')
@@ -485,7 +486,7 @@ const LabAgents = (() => {
       if (draft?.items.length !== 1 || draft.items[0].kind !== 'add_task') return null;
       const item = clone(draft.items[0]);
       const q = normalizeIntake(intake.spokenRequest(text))
-        .replace(/^(?:(?:actually|sorry|please|can you|could you|i meant?|make (?:that|it))[, ]+)+/i,'')
+        .replace(/^(?:(?:actually|wait|let['’]s|sorry|please|can you|could you|i meant?|make (?:that|it))[, ]+)+/i,'')
         .replace(/(?: instead| please|[.!?])+$/gi,'');
       const day = q.match(/^(?:not (\w+day)[, ]+(?:but )?)?(?:on )?((?:Monday|Tuesday|Wednesday|Thursday|Friday)(?: next week| this week)?)(?: at (.+))?$/i);
       const length = q.match(/^(?:for )?(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)(?: (later|earlier))?$/i);
@@ -498,7 +499,8 @@ const LabAgents = (() => {
         item.day = intake.windows(day[2])[0].day + (item.day>=5 && !/week/i.test(day[2]) ? 5 : 0);
       }
       if (clock) {
-        if (!day && draft.choices && slotChoice(text,draft.choices.options) !== null) return null;
+        if (!day && draft.choices && slotChoice(text,draft.choices.options) !== null &&
+            !(draft.choices.selected !== null && /\bmake (?:that|it)\b/i.test(text))) return null;
         if (!clock[2] && !clock[3]) return day ? invalid() : null;
         const w = intake.windows('Monday at '+clock[0].replace(/^at /i,''))[0];
         if (w.invalid || !w.description) return invalid();
@@ -564,7 +566,8 @@ const LabAgents = (() => {
       const prior = draft?.items.length === 1 && draft.items[0].relativeMove ? draft.items[0] : null;
       const ids = text.toLowerCase().match(/\b(?:m\d+_|[a-z])\d+\b/g) || [];
       const resource = text.toLowerCase().match(/\bfor (?:my |the )?(.+?)(?: please)?[.!?]*$/)?.[1];
-      const named = tasks.filter(t => resource ? t.device.toLowerCase() === resource : text.toLowerCase().includes(t.device.toLowerCase()));
+      const mentioned = intake.namedDevices(text,tasks.map(t=>t.device));
+      const named = tasks.filter(t => resource ? t.device.toLowerCase() === resource : mentioned.includes(t.device));
       const focus = prior?.task || this.followUpTask;
       const choices = ids.length ? tasks.filter(t => ids.includes(t.id.toLowerCase()))
         : resource || named.length ? named : focus ? tasks.filter(t => t.id === focus) : tasks;
@@ -590,20 +593,21 @@ const LabAgents = (() => {
       return this._timeOptions(item,slots,catalog,intent,anchor,!multi);
     }
 
-    _availability([,name,period],catalog,slots) {
+    _availability([,name,period],catalog,slots,labStart,today) {
       const device = canonicalizeDevice(name,catalog);
-      const text = normalizeIntake(intake.spokenRequest(period));
+      const relative = intake.resolveTomorrow(normalizeIntake(intake.spokenRequest(period)),labStart,today);
+      if (relative.clarify) return relative.clarify;
+      const text = relative.text;
       const dates = intake.windows(text);
-      const hours = text.match(/\bfor (\d+(?:\.\d+)?) hours?\b/i);
-      const at = text.match(/\bat (\d{1,2})(?::(\d\d))?\s*(am|pm)?\b/i);
-      if (dates.length!==1 || dates[0].excluded || !hours || !at || (!at[2] && !at[3]) ||
-          /\b(?:or|except|until|before|after|not)\b/i.test(text))
+      const range = intake.clockRange(text);
+      const hours = text.match(/\bfor (\d+(?:\.\d+)?) (?:hours?|hrs?)\b/i);
+      if (range && hours && range.hours !== +hours[1]) return 'The time range and duration differ. Which should I check?';
+      const at = detectHours(text);
+      if (dates.length!==1 || dates[0].excluded || !at.from || !range && !hours ||
+          /\b(?:or|except|before|after|not)\b/i.test(text))
         return 'Which weekday, exact start time and duration should I check for '+device+'?';
-      const [,h,m,meridiem] = at;
-      const hour = meridiem ? +h%12 + (meridiem.toLowerCase()==='pm'?12:0) : +h;
-      const offset=(hour-8)*2+Number(m||0)/30, duration=Number(hours[1])*2;
-      if ((meridiem && (+h<1 || +h>12)) || (m && !['00','30'].includes(m)) || offset<0 ||
-          !Number.isInteger(duration) || duration<1 || offset+duration>E.perDay)
+      const offset=parseHalfHour(at.from), duration=(range?.hours ?? +hours[1])*2;
+      if (!Number.isInteger(duration) || duration<1 || offset+duration>E.perDay)
         return 'Please use half-hour steps between 08:00 and 18:00.';
       const start=dates[0].day*E.perDay+offset;
       const overlaps=(dev,s,end)=>dev===device && s<start+duration && start<end;
@@ -625,14 +629,14 @@ const LabAgents = (() => {
         return {consultation:this.receiveConsultation(greeting, text, null, continuationOf), parsedSource:'local'};
       }
       const availability = intake.availabilityQuestion(text);
-      const guard = intake.schedulingGuard(text) || (availability && this._availability(availability,catalog,slots));
+      const guard = intake.schedulingGuard(text) || (availability && this._availability(availability,catalog,slots,labStart,today));
       if (guard) {
         const parsed = {intent:'ask',source:'local',items:[],readback:guard};
         return {consultation:this.receiveConsultation(parsed,text,revisionOf,continuationOf),parsedSource:'local'};
       }
       const cleaned = intake.cleanSpeech(text);
       const intro = !revisionOf && intake.introduction(cleaned.replace(/^(?:Hi LabPal[,!. ]+)?(?:I['’]m|[Tt]his is) ([A-Z][a-z]+)(?:[,.] | and )(?=(?:I need|[Cc]an |[Cc]ould |I want|[Ss]how )\b)/,'My name is $1. '));
-      const requestOptions = !revisionOf && optionRequest(intro?.rest || text);
+      const requestOptions = !revisionOf && optionRequest(intro?.rest || cleaned);
       const change = !revisionOf && this._reviseTime(text,slots,catalog);
       if (change) {
         if (continuationOf) this.checkDraft(continuationOf);
@@ -667,12 +671,25 @@ const LabAgents = (() => {
       let previous = revisionOf ? null : this.scheduleContext;
       let requestText = normalizeIntake(/\b(?:move|cancel|repeat|reschedule|change|delete)\b/i.test(body) ? intake.cleanSpeech(body) : intake.spokenRequest(body));
       if (previous) requestText = requestText.replace(/^(?:actually|sorry|make it)[, ]+(\w+day(?: next week)?)(?: instead)?[.!]?$/i,'$1');
-      const dayReply = previous?.retryDay && requestText.match(/^(?:on )?(Monday|Tuesday|Wednesday|Thursday|Friday)( next week)?[.!]?$/i);
-      if (dayReply) requestText = previous.retryDay.replace(/\btomorrow\b/gi, dayReply[1]) + (dayReply[2] || '');
+      if (canSuggest(previous) && /^(?:at )?(?:[89]|1[0-7]|eight|nine|ten|eleven|twelve)[.!]?$/i.test(requestText)) {
+        const hour = requestText.replace(/^at /i,'').replace(/[.!]$/,'').toLowerCase();
+        requestText = (Number(hour) || 8 + ['eight','nine','ten','eleven','twelve'].indexOf(hour)) + ':00';
+      }
+      const dayReply = (previous?.retryDay || previous?.undated) && requestText.match(/^(?:on )?(Monday|Tuesday|Wednesday|Thursday|Friday)( next week)?[.!]?$/i);
+      if (dayReply && previous.undated) requestText = previous.undated.replace(/[.!?]+$/,'') + ' on ' + dayReply[1] + (dayReply[2] || '');
+      else if (dayReply) requestText = previous.retryDay.replace(/\btomorrow\b/gi, dayReply[1]) + (dayReply[2] || '');
       const relative = intake.resolveTomorrow(requestText, labStart, today);
       const normalized = relative.text ?? requestText;
       if (previous?.limits && /\b(?:book|reserve|use|need) (?:the |a |an )?[a-z]/i.test(normalized) && intake.windows(normalized).length)
         previous = null;
+      const outage = !relative.clarify && outageRequest(normalized,catalog,previous?.outage);
+      if (previous?.outage) previous = null;
+      if (outage) {
+        const consultation = this.receiveConsultation(outage,text,revisionOf,continuationOf || (!revisionOf && draft?.id));
+        if (!revisionOf && !draft)
+          this.scheduleContext = outage.details ? {periods:[],outage:outage.details,prompt:outage.readback} : null;
+        return {consultation,parsedSource:'local'};
+      }
       const first = memberLabel(simple ? intro.name : this.profile.name);
       const booking = previous || /\b(book|reserve|need|using|use|hours?|hrs?|planning|experiment)\b/i.test(normalized);
       const edit = /\b(move|cancel|repeat|reschedule|change|delete)\b/i.test(normalized);
@@ -683,14 +700,16 @@ const LabAgents = (() => {
         parsed = {clarify:'I heard a number that could be a time or a duration. Please repeat the equipment, the duration in hours and the day.'};
       else if (relative.clarify) parsed = {clarify:relative.clarify,
         context:relative.retryDay && booking && !edit ? {periods:[], retryDay:requestText} : null};
-      else if (constraints.clarify) parsed = {clarify:constraints.clarify};
+      else if (constraints.clarify) parsed = {clarify:constraints.clarify,
+        context:constraints.undated ? {periods:[],undated:constraints.undated} : null};
       else if (!core && previous && Object.keys(constraints.values).length)
         parsed = {context:{...previous}, clarify:'I have your time limits. What start time works, or should I show options?'};
       else if (simple && !body) {
         parsed = { intent:'chat', items:[], readback:'I’ll call you ' + intro.name + '. ' +
           (previous?.prompt || (this.pendingProposal ? 'Your draft is still ready to review.' : 'What would you like to schedule?')) };
       } else {
-        parsed = intake.planningHelp(core) || intake.schedule(core, previous, catalog, canonicalizeDevice, constraints.values);
+        parsed = intake.planningHelp(core) || intake.intervals(core,catalog,canonicalizeDevice) ||
+          intake.schedule(core, previous, catalog, canonicalizeDevice, constraints.values);
         if (!parsed && /\b(?:my schedule|my timetable)\b/i.test(body) &&
             !/\b(?:need|use|using|book|reserve|busy|meeting|class|cancel|move|repeat|why|change|deadline|add|block|reschedule|remove|delete)\b/i.test(body)) {
           const requested = intake.windows(normalized);
@@ -803,19 +822,45 @@ const LabAgents = (() => {
         (item.by && item.hard && !Array.from({length:E.days},(_,d) => d*20).some(s =>
           Math.max(s,item.ready||0) + item.hours*2 <= Math.min(s+20,boundary(item))))
       ));
+      const invalidBooking = items.some(item => item.kind==='add_task' &&
+        (!item.device || !Number.isInteger(item.day) || item.day<0 || item.day>=E.days || item.hours==null ||
+         !(parsed.choices && parsed.choices.selected===null) &&
+          (!/^(?:0?[89]|1[0-7]):(?:00|30)$/.test(item.from) || parseHalfHour(item.from)+2*item.hours>E.perDay)));
       const invalidTime = items.some(item => item.kind === 'add_task' && item.hours != null &&
         (!Number.isInteger(item.hours * 2) || item.hours < 0.5 || item.hours > 10));
+      const validDay = d => Number.isInteger(d) && d>=0 && d<E.days;
+      const validTime = time => /^(?:0?[89]|1[0-7]):(?:00|30)$|^18:00$/.test(time);
+      const incompleteBlock = items.some(i=>['outage','unavailable'].includes(i.kind) &&
+        (!validDay(i.day) || (i.kind==='outage' && !i.device) || !validTime(i.from ?? i.start) || !validTime(i.to ?? i.end)));
       const invalidRange = items.some(item => ['outage', 'unavailable'].includes(item.kind) &&
         parseHalfHour(item.to ?? item.end, item.kind === 'outage' ? 20 : 8) <= parseHalfHour(item.from ?? item.start, 0));
       const changes = items.filter(item => ['cancel', 'object', 'repeat', 'deadline'].includes(item.kind));
-      if (invalidLimits) {
+      const invalidChange = changes.some(item=>{
+        const task = this._findTargetTask(item);
+        if (!task || item.kind==='cancel') return false;
+        if (item.kind==='deadline') return !validDay(item.by?.day) || !validTime(item.by.time) ||
+          !Array.from({length:E.days},(_,d)=>d*E.perDay).some(s=>
+            Math.max(s,task.ready ?? 0)+task.duration<=Math.min(s+E.perDay,boundary(item)));
+        if (item.relativeMove && parsed.choices?.selected===null) return false;
+        if (!validDay(item.day) || !validTime(item.from)) return true;
+        const offset=parseHalfHour(item.from), start=item.day*E.perDay+offset;
+        return offset+task.duration>E.perDay || start<(task.ready ?? 0) ||
+          (item.kind==='object' && task.deadline!=null && start+task.duration>task.deadline);
+      });
+      if (invalidChange) {
+        parsed = {clarify:'That change would not fit the session, sample readiness or deadline. Please check the weekday and time. Your booking is unchanged.'};
+      } else if (invalidLimits) {
         parsed = {clarify:'I cannot fit this run within those limits. Check the prerequisite ID, earliest start, duration and deadline.'};
       } else if (changes.some(item => item.kind === 'cancel' && this.profile.tasks.some(t => t.deps.includes(this._findTargetTask(item)?.id)))) {
         parsed = {clarify:'Another booking depends on this step. Cancel the dependent booking first.'};
       } else if (changes.some(item => !this._findTargetTask(item))) {
         parsed = { clarify: 'Specify one existing task ID from your schedule.' };
+      } else if (incompleteBlock) {
+        parsed = {clarify:'Please include a weekday and a full time range between 08:00 and 18:00.'};
       } else if (invalidRange) {
         parsed = { clarify: 'End time must be after the start time.' };
+      } else if (invalidBooking) {
+        parsed = {clarify:'Please specify equipment, weekday, start and duration. The full session must fit between 08:00 and 18:00.'};
       } else if (invalidTime) {
         parsed = { clarify: 'Use half-hour increments between 0.5 and 10 hours per session.' };
       }
@@ -972,7 +1017,7 @@ const LabAgents = (() => {
         const t = this._findTargetTask(item);
         if (!t) return { summary: 'No matching task found for deadline' };
         const dDay = Number.isInteger(item.by?.day) ? Math.max(0, Math.min(9, item.by.day)) : day;
-        const dSlot = parseHalfHour(item.by?.time ?? item.to ?? '18:00', 20);
+        const dSlot = parseHalfHour(item.by?.time ?? item.to ?? item.end, 20);
         t.deadline = dDay * 20 + dSlot;
         t.hard = item.hard !== false;
         if (t.hard) t.flexibility = Math.min(t.flexibility ?? 0.4, 0.25);
@@ -1067,8 +1112,8 @@ const LabAgents = (() => {
 
       if (item.kind === 'outage') {
         const device = canonicalizeDevice(item.device || catalog[0] || 'Shared Equipment', catalog);
-        const start = day * 20 + parseHalfHour(item.from ?? '08:00', 0);
-        const end = day * 20 + parseHalfHour(item.to ?? '18:00', 20);
+        const start = day * 20 + parseHalfHour(item.from ?? item.start, 0);
+        const end = day * 20 + parseHalfHour(item.to ?? item.end, 20);
         if (end <= start) return { summary: 'No outage added. Check the time range.' };
         return {
           device,
@@ -1160,7 +1205,7 @@ const LabAgents = (() => {
       }
 
       candidates.sort((a, b) => a.cost - b.cost || a.movedCount - b.movedCount || a.slot - b.slot);
-      return { best: candidates[0] || null, candidates: candidates.slice(0, 4) };
+      return { best: candidates[0] || null, candidates: candidates.slice(0, 4), feasibleCount:candidates.length };
     }
 
     _dependsOn(taskA, taskB, seen = new Set()) {
@@ -1284,28 +1329,61 @@ const LabAgents = (() => {
 
   function detectHours(text) {
     const lower = text.toLowerCase();
-    const range = lower.match(/(\d{1,2})(?::(00|30))?\s*(?:am|pm)?\s*(?:to|until|-|–)\s*(\d{1,2})(?::(00|30))?\s*(?:am|pm)?/);
-    if (range) {
-      let h1 = Number(range[1]), h2 = Number(range[3]);
-      if (h1 >= 1 && h1 <= 6) h1 += 12;
-      if (h2 >= 1 && h2 <= 6) h2 += 12;
-      return {
-        from: `${String(Math.max(8, Math.min(17, h1))).padStart(2, '0')}:${range[2] || '00'}`,
-        to: `${String(Math.max(8, Math.min(18, h2))).padStart(2, '0')}:${range[4] || '00'}`
-      };
+    const range = intake.clockRange(lower);
+    if (range) return range;
+    const named = lower.match(/\b(?:at|from|after|by)\s+(\d{1,2})(?::(00|30))?\s*(am|pm)?\b/)
+      || lower.match(/\b(\d{1,2})(?::(00|30))?\s*(am|pm)\b/)
+      || lower.match(/\b(\d{1,2}):(00|30)\b/);
+    if (named) {
+      const [,h,min,mer] = named;
+      if (mer && (+h<1 || +h>12)) return {clarify:'Please give a valid start time.'};
+      const hour = mer ? +h%12+(mer==='pm'?12:0) : +h>=1 && +h<=6 && !h.startsWith('0') ? +h+12 : +h;
+      if (hour<8 || hour>=18) return {clarify:'Please choose a start between 08:00 and 17:30.'};
+      return {from:String(hour).padStart(2,'0')+':'+(min||'00')};
     }
     if (/morning/.test(lower) && !/afternoon/.test(lower)) return { from: '08:00', to: '12:00' };
     if (/afternoon/.test(lower) && !/morning/.test(lower)) return { from: '13:00', to: '18:00' };
     if (/all day|whole day/.test(lower)) return { from: '08:00', to: '18:00' };
-    const single = lower.match(/\b(?:at|from|after|by)\s*(\d{1,2})(?::(00|30))?\s*(am|pm)?/);
-    if (single) {
-      let h = Number(single[1]);
-      if (single[3] === 'pm' && h < 12) h += 12;
-      if (!single[3] && h >= 1 && h <= 6) h += 12;
-      h = Math.max(8, Math.min(17, h));
-      return { from: `${String(h).padStart(2, '0')}:${single[2] || '00'}`, to: `${String(Math.min(18, h + 2)).padStart(2, '0')}:00` };
+    return {};
+  }
+
+  // Downtime affects the entire team. Never infer a default weekday, device
+  // or two-hour block from a partial report.
+  function outageRequest(text, catalog, previous) {
+    // Only a short date/time answer continues an outage. New requests must
+    // never inherit a previous instruction to block shared equipment.
+    const follow = previous && /^(?:(?:monday|tuesday|wednesday|thursday|friday|this|next|week|on|from|to|until|at|morning|afternoon|all day|am|pm)|[\d:.,!\s–-])+$/i.test(text);
+    if (!follow && !intake.outageMention(text)) return null;
+    const ask = (readback,details) => ({intent:'ask',source:'local',items:[],readback,details});
+    if (/^(?:is|was|will|what|why|when|how|which|show|check|are|has)\b|\b(?:not|never|no longer|don['’]t|isn['’]t|cancel|remove|avoid|if|unless|book|reserve|use)\b|\?$/i.test(text))
+      return ask('I left the team calendar unchanged. You can check equipment availability for a specific day and time.');
+    const known = intake.namedDevices(text,catalog);
+    const dates = intake.windows(text.replace(/\bunavailable\b/gi,'down'));
+    const device = follow ? previous.device : catalog.length ? known[0] : extractOpenDevice(text,catalog);
+    if (!device || known.length>1 || (catalog.length && !catalog.includes(device)))
+      return ask('Which instrument needs maintenance? Please give its exact name, weekday and time range.');
+    const day = dates.length===1 && !dates[0].excluded ? dates[0].day :
+      !dates.length && follow ? previous.day : undefined;
+    const range = detectHours(text);
+    if (range.clarify) return ask(range.clarify,{device,day});
+    if (dates.length>1 || dates.some(d=>d.excluded) || /\b(?:or|except|and)\b/i.test(text))
+      return ask('Please give one weekday and one time range for '+device+'.',{device});
+    let {from,to} = follow && !range.from ? previous : range;
+    const duration = text.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b/i);
+    if (from && duration) {
+      const end = parseHalfHour(from) + 2 * Number(duration[1]);
+      if (!Number.isInteger(end) || end>E.perDay || end<=parseHalfHour(from) || (to && end!==parseHalfHour(to)))
+        return ask('Please check the duration and give a single time range between 08:00 and 18:00.',{device,day});
+      to = E.at(end);
     }
-    return { from: '08:00', to: '12:00' };
+    if (day==null || !from || !to) {
+      const missing = day==null ? (from && to ? 'weekday' : 'weekday and time range') : 'time range';
+      return ask('Which '+missing+' should I block for '+device+'?'+(to ? '' : ' Please include both start and end.'),{device,day,from,to});
+    }
+    const date = ['Monday','Tuesday','Wednesday','Thursday','Friday'][day%5] + (day>=5 ? ' next week' : '');
+    return {intent:'outage',source:'local',items:[{kind:'outage',device,day,from,to}],
+      requestText:follow ? device+' is down on '+date+' from '+from+' to '+to : text,
+      readback:'Draft: mark '+device+' unavailable on '+DAY_NAMES[day]+' from '+from+' to '+to+'. Confirm to recalculate the team schedule?'};
   }
 
   // Read the destination independently of any old date or time in the request.
@@ -1374,7 +1452,7 @@ const LabAgents = (() => {
       !ids.some(t => t.id.toLowerCase() === w));
     if (matches.length !== 1 || unknownId) return clarify('Specify one existing task ID from your schedule.');
     const target = matches[0];
-    if (!ids.length && profile.tasks.some(t => t.device !== target.device && lower.includes(t.device.toLowerCase()))) {
+    if (!ids.length && intake.namedDevices(lower,profile.tasks.map(t=>t.device)).some(name=>name!==target.device)) {
       return clarify('Specify one existing task ID from your schedule.');
     }
     const item = { kind: action, task: target.id };
@@ -1423,7 +1501,7 @@ const LabAgents = (() => {
 
   return {
     DAY_NAMES, at, upcomingMondayIso, canonicalizeDevice, extractOpenDevice, collectDevices,
-    normalizeIntake, followUpIntent, slotChoice, optionRequest, reconcileLive, detectHours, localChange, prepareProfiles, memberLabel, scheduleIssues, formatSlot, createBlankProfile, emptyProfiles, freeWindows, sharePacket,
+    outageRequest, normalizeIntake, followUpIntent, slotChoice, optionRequest, reconcileLive, detectHours, localChange, prepareProfiles, memberLabel, scheduleIssues, formatSlot, createBlankProfile, emptyProfiles, freeWindows, sharePacket,
     labFromPackets, soloDraft, findClashes, deadlineMisses, beforeNegotiation,
     AuraAgent, createAgents
   };

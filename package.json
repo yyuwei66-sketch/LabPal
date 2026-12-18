@@ -1,0 +1,6 @@
+{
+  "name": "labpal",
+  "private": true,
+  "engines": {"node": "22.x"},
+  "scripts": {"start": "node server.cjs", "test": "node check-cloud.cjs && node check-intake.cjs && node check-live.cjs && node check-precision.cjs"}
+}

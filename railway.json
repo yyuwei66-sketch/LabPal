@@ -1,0 +1,8 @@
+{
+  "deploy": {
+    "startCommand": "node server.cjs",
+    "healthcheckPath": "/healthz",
+    "healthcheckTimeout": 60,
+    "sleepApplication": false
+  }
+}

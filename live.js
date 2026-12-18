@@ -28,7 +28,7 @@ const LabLive = (() => {
         automaticActivityDetection:{endOfSpeechSensitivity:'END_SENSITIVITY_LOW', silenceDurationMs:1600}},
       systemInstruction:{parts:[{text:[
         'You are LabPal, a lab scheduling assistant. Do not greet the user first. Wait for a full utterance. Let them pause, interrupt or correct themselves. Reply briefly in their language.',
-        'Your name is LabPal, pronounced Lab Pal. At the start of a greeting, Hi Love Pal, Hey Lap Pal and Hello Lab Paul mean the user is addressing LabPal. Preserve the rest of the message.',
+        'Your name is LabPal, pronounced Lab Pal. At the start of a greeting, Hi Love Pal, Hey Lap Pal and Hello Lab Paul, Hey Laptop and Hi Lap Top mean the user is addressing LabPal. Preserve the rest of the message. Keep laptop as equipment in requests like I need a laptop.',
         'Call consult_labpal exactly once BEFORE any speech for each user message, including incomplete requests, introductions and corrections. The tool is the only authority for scheduling replies. Use only the current turn, cleaned up in English. Retain names, negations, times, deadlines and final corrections. Never fill in missing details.',
         'Normalize conversational durations to numeric hours, spell equipment acronyms as one word and honor the final correction. Separate sample availability from preferred times using the words Samples ready DAY at TIME. State deadlines as Finish by DAY at TIME. Keep missing information missing. Distinguish a question from an instruction.',
         'A project or experiment is a purpose, not a device. Do not infer any day, time or duration. Ask one short question at a time, following the tool result. For ambiguous names ask for spelling.',
@@ -135,6 +135,7 @@ const LabLive = (() => {
         .map(c=>({id:c.id,name:c.name,response:{result}}));
       s.calls.clear();
       s.words = s.caption = '';
+      s.segmentEnded = false;
       s.input = s.skip = s.waiting = false;
       s.checked = true;
       if (responses.length) send(s,{toolResponse:{functionResponses:responses}});
@@ -193,7 +194,10 @@ const LabLive = (() => {
           s.epoch++;
           s.skip=false;
           const fragment=c.inputTranscription.text;
-          s.words += (/[.!?]$/.test(s.words) && /^\w/.test(fragment) ? ' ' : '') + fragment;
+          // A provider turn can end while the researcher is still thinking.
+          const boundary = s.segmentEnded || /[.!?]$/.test(s.words);
+          s.words += (boundary && /\S$/.test(s.words) && /^\w/.test(fragment) ? ' ' : '') + fragment;
+          s.segmentEnded = false;
           s.caption=ui.normalizeAddress ? ui.normalizeAddress(s.words) : s.words;
           s.input=true;
           settle(s);
@@ -202,8 +206,11 @@ const LabLive = (() => {
           s.caption += c.outputTranscription.text;
           s.input = false;
         }
-        if (s.checked && !c?.interrupted) for (const part of c?.modelTurn?.parts || []) if (part.inlineData) play(s,part.inlineData);
-        if (c?.turnComplete && !s.words) s.input=false;
+        if (s.checked && !s.skip && !c?.interrupted) for (const part of c?.modelTurn?.parts || []) if (part.inlineData) play(s,part.inlineData);
+        if (c?.turnComplete) {
+          s.segmentEnded = true;
+          if (!s.words) s.input=false;
+        }
         for (const id of msg.toolCallCancellation?.ids || []) s.cancelled.add(id);
         for (const call of msg.toolCall?.functionCalls || []) {
           if (s.seen.has(call.id)) continue;
@@ -218,7 +225,7 @@ const LabLive = (() => {
         notify();
       } catch { close('Gemini Live could not process this response. Try the browser call.'); }
     }
-    async function start(key) {
+    async function start(key,remember = false) {
       if (session) return;
       const s = session = {abort:new AbortController(), output:new Set(), seen:new Set(), cancelled:new Set(),
         next:0, caption:'', ready:false, calls:new Map(),words:'',epoch:0,checked:false};
@@ -244,16 +251,26 @@ const LabLive = (() => {
         if (!current(s)) return;
         stage = 'connection';
         s.timeout = setTimeout(()=>{ if (current(s)) close('Live connection timed out. Check network and API access.'); },15000);
+        if (typeof key === 'function') {
+          stage = 'saved key';
+          key = await key();
+          if (!current(s)) return;
+          stage = 'connection';
+        }
         const token = key ? await issueToken(key,s.abort.signal) : await ui.token(s.abort.signal);
+        if (current(s) && key && remember) {
+          ui.rememberKey(key).catch(()=>ui.error('Call started, but the browser could not save this key.'));
+        }
         key = '';
         if (!current(s)) return;
         const ws = s.ws = new WebSocket(socketUrl + '?access_token=' + encodeURIComponent(token));
         ws.binaryType = 'arraybuffer';
         ws.onopen = () => { if (current(s)) send(s,{setup:setup(ui.context())}); };
         ws.onmessage = event => receive(s,event.data);
-        ws.onerror = ws.onclose = () => { if (current(s)) close('Gemini Live disconnected. Check access to Gemini 4 Live or use the browser call.'); };
+        ws.onerror = ws.onclose = () => { if (current(s)) close('Gemini Live disconnected. Check your connection and model access, or use Browser call.'); };
       } catch (err) {
-        if (current(s)) close(stage === 'connection'
+        if (current(s)) close(stage === 'saved key' ? 'Could not read the saved key. Choose Use another key or forget it and enter it again.'
+          : stage === 'connection'
           ? 'Could not start Gemini Live. Check your Gemini API key, quota and connection. The browser call is still available.'
           : 'Could not start ' + stage + ' (' + err.name + '). Check microphone permissions or open LabPal on localhost.');
       }

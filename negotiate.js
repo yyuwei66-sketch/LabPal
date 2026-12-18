@@ -357,9 +357,14 @@ const LabNegotiate = (() => {
           ? `${shortName(yielderId)} had more flexibility in timing.`
           : reasonLabel(reasonCode, 0, shortName(winnerId)) + '.',
         resolutionSummary: `${shortName(yielderId)}'s ${yieldTask} moved to ${A.formatSlot(chosenAlt.slot, yieldDur)} in exchange for +${bid} fairness credit${bid !== 1 ? 's' : ''}.`,
+        moveStats: {
+          feasible:(yielderId === idX ? altResX : altResY).feasibleCount,
+          shifted:chosenAlt.movedCount
+        },
         alternativesRejected: runnerUps.slice(0, 2).map(alt => ({
           slotLabel: A.formatSlot(alt.slot, yieldDur),
-          reason: `Higher personal schedule displacement (+${alt.deltaCost} cost, ${alt.movedCount} step${alt.movedCount > 1 ? 's' : ''} shifted)`
+          reason: (alt.cost > chosenAlt.cost ? 'Higher scheduling cost' :
+            alt.movedCount > chosenAlt.movedCount ? 'More bookings moved' : 'Same cost, later start') + ` (+${alt.deltaCost} cost, ${alt.movedCount} step${alt.movedCount > 1 ? 's' : ''} shifted)`
         }))
       });
     }

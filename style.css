@@ -342,3 +342,40 @@ dialog select,dialog input:not([type=radio]),dialog textarea {display:block;widt
   @keyframes arrive {from {transform:translateY(8px);opacity:0} to {transform:none;opacity:1}}
 }
 @media(max-width:760px) {#accessStatus {font-size:10px;max-width:100px;padding-left:4px} #teamName {flex:1}}
+
+.recovery-strip,#connectionNotice {
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin:0 24px 10px;padding:7px 12px;border-radius:10px;
+  font-size:13px;background:var(--soft);color:var(--sub);
+}
+.recovery-strip:has(#recoveryAlert[hidden]) {display:none}
+.recovery-strip button {font-size:12px;color:var(--text)}
+#connectionNotice {color:light-dark(#894915,#ffcc8a)}
+#rememberLabel {display:flex;gap:9px;align-items:center;cursor:pointer}
+#rememberKey {width:17px;height:17px;accent-color:var(--accent)}
+#savedKeyActions {display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 8px}
+#liveAccess,#recoveryNote {font-size:13px;color:var(--sub);line-height:1.5}
+#recoveryNote {margin:12px 0}
+#voiceEntry,.composer-tools,.voice-actions {flex-wrap:wrap}
+.decision {background:var(--soft);padding:15px 17px;border-radius:14px}
+.decision .tl-desc {line-height:1.5;margin-top:6px}
+.decision summary {font-weight:600;cursor:pointer}
+.msg-user,.node-meta,.agent-body {overflow-wrap:anywhere;min-width:0}
+@media(max-width:600px) {
+  .toolbar {height:auto;min-height:56px}
+  .toolbar #teamName {overflow:hidden}
+  #workspaceLabel {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #meetingAvatars {gap:12px;padding-bottom:14px}
+  .agent-node {min-width:0;max-width:100%}
+  .wide-view {padding:13px 15px 36px}
+  .handoff.accepted {margin-left:6px}
+  .clash-tab {flex:auto}
+  .card-head {flex-wrap:wrap;gap:9px}
+  .recovery-strip,#connectionNotice {margin:0 12px 6px}
+  #voiceEntry button {padding:6px;font-size:12px;gap:4px}
+  #liveForm .modal-actions {flex-wrap:wrap}
+}
+@media(max-width:380px) {
+  #voiceEntry button svg {display:none}
+  #voiceEntry button {padding:5px 4px}
+}

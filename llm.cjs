@@ -141,11 +141,11 @@ function getLlmStatus() {
 function detectDay(text) {
   const lower = text.toLowerCase();
   const week2 = /next week|week\s*2/.test(lower) ? 5 : 0;
-  if (/\bmonday|\bmon\b|day\s*1\b/.test(lower)) return 0 + week2;
-  if (/\btuesday|\btue(?:s)?\b|day\s*2\b/.test(lower)) return 1 + week2;
-  if (/\bwednesday|\bwed\b|day\s*3\b/.test(lower)) return 2 + week2;
-  if (/\bthursday|\bthu(?:r|rs)?\b|day\s*4\b/.test(lower)) return 3 + week2;
-  if (/\bfriday|\bfri\b|day\s*5\b/.test(lower)) return 4 + week2;
+  if (/\bmonday|\bmon\b|\bday\s*1\b/.test(lower)) return 0 + week2;
+  if (/\btuesday|\btue(?:s)?\b|\bday\s*2\b/.test(lower)) return 1 + week2;
+  if (/\bwednesday|\bwed\b|\bday\s*3\b/.test(lower)) return 2 + week2;
+  if (/\bthursday|\bthu(?:r|rs)?\b|\bday\s*4\b/.test(lower)) return 3 + week2;
+  if (/\bfriday|\bfri\b|\bday\s*5\b/.test(lower)) return 4 + week2;
   return null;
 }
 
@@ -159,11 +159,11 @@ function detectAllDays(text) {
     return [0 + w2, 1 + w2, 2 + w2, 3 + w2];
   }
   const days = [];
-  if (/\bmonday|\bmon\b|day\s*1\b/.test(lower)) days.push(0 + w2);
-  if (/\btuesday|\btue(?:s)?\b|day\s*2\b/.test(lower)) days.push(1 + w2);
-  if (/\bwednesday|\bwed\b|day\s*3\b/.test(lower)) days.push(2 + w2);
-  if (/\bthursday|\bthu(?:r|rs)?\b|day\s*4\b/.test(lower)) days.push(3 + w2);
-  if (/\bfriday|\bfri\b|day\s*5\b/.test(lower)) days.push(4 + w2);
+  if (/\bmonday|\bmon\b|\bday\s*1\b/.test(lower)) days.push(0 + w2);
+  if (/\btuesday|\btue(?:s)?\b|\bday\s*2\b/.test(lower)) days.push(1 + w2);
+  if (/\bwednesday|\bwed\b|\bday\s*3\b/.test(lower)) days.push(2 + w2);
+  if (/\bthursday|\bthu(?:r|rs)?\b|\bday\s*4\b/.test(lower)) days.push(3 + w2);
+  if (/\bfriday|\bfri\b|\bday\s*5\b/.test(lower)) days.push(4 + w2);
   return days;
 }
 
@@ -234,10 +234,12 @@ function parseMultiClauseIntake(text, profile, sharedDevices = []) {
     const lower = cl.toLowerCase();
     const days = detectAllDays(cl);
     const hours = A.detectHours(cl);
+    if (hours.clarify) return {items:[],clarify:hours.clarify};
     const dev = extractOpenDevice(cl, liveCatalog);
 
     if (/\b(class|classes|lecture|lectures|teach|teaching|ta\b|doctor|appointment|meeting|busy|unavailable|can't|cannot|no lab|part-time)\b/.test(lower) && !dev) {
-      const targetDays = days.length ? days : [1];
+      if (!days.length || !hours.from || !hours.to) return {clarify:'Which day and time range should I block?',items:[]};
+      const targetDays = days;
       for (const d of targetDays) {
         items.push({ kind: 'unavailable', day: d, from: hours.from, to: hours.to, hard: true, private_reason: cl });
       }
@@ -246,12 +248,9 @@ function parseMultiClauseIntake(text, profile, sharedDevices = []) {
     }
 
     const durMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)/);
-    let wantedHours = durMatch ? Number(durMatch[1]) : null;
-    if (wantedHours === null && /\d\s*(?:am|pm)?\s*(?:to|until|[-–])\s*\d/i.test(cl)) {
-      const minutesOf = t => { const [h, m = '0'] = t.split(':'); return Number(h) * 60 + Number(m); };
-      const span = (minutesOf(hours.to) - minutesOf(hours.from)) / 60;
-      if (span > 0) wantedHours = span;
-    }
+    const wantedHours = durMatch ? Number(durMatch[1]) : hours.hours ?? null;
+    if (hours.hours && wantedHours !== hours.hours)
+      return {items:[],clarify:'The time range and duration differ. Which duration should I use?'};
     if (dev) {
       if (!liveCatalog.includes(dev)) liveCatalog.push(dev);
       const dlMatch = lower.match(/\b(?:by|before|until|due|expires?|degrades?)\s+(?:on\s+)?(monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri)/);
@@ -260,7 +259,7 @@ function parseMultiClauseIntake(text, profile, sharedDevices = []) {
       const missing = intake.missingBooking(cl, dev, wantedHours !== null, prefDay);
       if (missing) return missing;
       const hrs = wantedHours;
-      const startFrom = /afternoon/.test(lower) ? '13:00' : (hours.from || '08:00');
+      const startFrom = hours.from;
       const title = inferTaskTitle(cl, dev);
       const hard = Boolean(dlDay !== null || /\b(must|urgent|hard|expire|degrade|deadline)\b/.test(lower));
       const item = {
@@ -394,17 +393,8 @@ function localParseUtterance(agent, userText, currentSlots = {}, sharedDevices =
     };
   }
 
-  // 2. Equipment outage / breakdown
-  if (/\b(outage|broken|down|maintenance)\b/.test(lower) && dev) {
-    const d = day ?? 1;
-    const hours = A.detectHours(text);
-    return {
-      intent: 'outage',
-      items: [{ kind: 'outage', device: dev, day: d, from: hours.from, to: hours.to }],
-      readback: `I will log an equipment outage on ${dev} for ${A.DAY_NAMES[d]} (${hours.from}–${hours.to}) and renegotiate any overlapping bookings across all members. Confirm?`,
-      confidence: 0.93, clarify: null, source: 'local'
-    };
-  }
+  const outage = A.outageRequest(text,sharedDevices);
+  if (outage) return outage;
 
   // 3. Multi-clause open-domain intake (identity + arbitrary equipment + sequential 'then' chains + busy blocks)
   const multi = parseMultiClauseIntake(text, p, sharedDevices);

@@ -42,6 +42,8 @@
   let ttsEnabled = true;
   let useLocalFallback = false;
   let hasLiveServer = false;
+  const localOrigin = ['127.0.0.1','localhost'].includes(location.hostname);
+  let connectionLost = false;
   let reviewKey = '';
   const reviewHeaders = () => reviewKey ? {'X-LabPal-Review':reviewKey} : {'X-LabPal-Live':'start'};
   const invitation = new URLSearchParams(location.hash.slice(1)).get('review');
@@ -50,7 +52,7 @@
   async function openReview(available) {
     if (!invitation) return;
     if (available) {
-      const r = await fetch('/api/access',{method:'POST',headers:{'X-LabPal-Review':invitation},redirect:'error'});
+      const r = await fetch('/api/access',{method:'POST',headers:{'X-LabPal-Review':invitation},redirect:'error',signal:AbortSignal.timeout(10000)});
       if (r.ok) {
         reviewKey = invitation;
         hasLiveServer = true;
@@ -60,7 +62,9 @@
         return;
       }
     }
-    $('accessStatus').textContent = 'Review unavailable · Local mode';
+    $('accessStatus').textContent = 'Review unavailable';
+    $('reviewNote').textContent='This invitation is invalid or expired. Local scheduling still works. Use a current link for review access.';
+    $('reviewNote').hidden=false;
   }
 
   let appState = null;
@@ -142,6 +146,64 @@
     }
     recompute(null);
 
+    // Tab-local recovery for static and hosted browser workspaces. Rebuild the
+    // schedule from confirmed profiles. Never replay a write or hydrate a token.
+    const recoveryId = 'labpal:tab:v1:'+location.pathname.replace(/index\.html$/,'');
+    let restored = false;
+    function saveTab(id) {
+      if (!restored) return;
+      try {
+        const members = agents.map(a=>({
+          profile:{...a.profile,credits:a.baseCredits,chat:a.profile.chat.slice(-80)},
+          issued:[...a.issuedIds], draft:a.pendingProposal?.requestText || unsent.get(a.id) || ''
+        }));
+        sessionStorage.setItem(recoveryId,JSON.stringify({labStart,labName,sharedDevices,outages,id,members}));
+        $('recoveryNote').textContent='This tab keeps a recovery copy of the team schedule and recent messages. Reset clears it.';
+      } catch {
+        try { sessionStorage.removeItem(recoveryId); } catch {}
+        $('recoveryNote').textContent='Tab storage unavailable. Refreshing may clear this workspace.';
+        $('recoveryAlert').textContent='Recovery is unavailable. Keep this tab open.';
+        $('recoveryAlert').hidden=false;
+      }
+    }
+    function restoreTab(id) {
+      if (restored) return id;
+      restored=true;
+      try {
+        const raw=sessionStorage.getItem(recoveryId);
+        if (!raw) return id;
+        const data=JSON.parse(raw);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(data.labStart) ||
+            !Array.isArray(data.sharedDevices) || !data.sharedDevices.every(x=>typeof x==='string') ||
+            !Array.isArray(data.outages) || !data.outages.every(o=>typeof o.device==='string' &&
+              Number.isInteger(o.start) && Number.isInteger(o.end) && o.start>=0 && o.end<=E.horizon && o.end>o.start))
+          throw Error('Invalid recovery copy');
+        const next=A.prepareProfiles(data.members.map(m=>m.profile),data.labStart);
+        for (const [i,ag] of next.agents.entries()) {
+          const m=data.members[i];
+          for (const old of m.issued) ag.issuedIds.add(old);
+          if (typeof m.draft==='string' && m.draft) unsent.set(ag.id,m.draft);
+        }
+        agents=next.agents;
+        labStart=data.labStart;
+        labName=data.labName;
+        sharedDevices=data.sharedDevices;
+        outages=data.outages;
+        recompute(null);
+        $('recoveryAlert').textContent='Restored this tab’s schedule.'+(unsent.size?' Review unsent requests in each member’s message box.':'');
+        $('recoveryAlert').hidden=false;
+        return agents.some(a=>a.id===data.id) ? data.id : agents[0].id;
+      } catch {
+        agents=A.createAgents(A.emptyProfiles());
+        labStart=A.upcomingMondayIso();
+        labName=''; sharedDevices=[]; outages=[]; unsent.clear();
+        recompute(null);
+        $('recoveryAlert').textContent='Could not restore this tab. No requests were applied.';
+        $('recoveryAlert').hidden=false;
+        return id;
+      }
+    }
+
     function detectDaysInClause(str) {
       const l = str.toLowerCase();
       const w2 = /next week|week\s*2/.test(l) ? 5 : 0;
@@ -194,10 +256,11 @@
         const cl = c.text, l = cl.toLowerCase();
         const days = detectDaysInClause(cl);
         const hrsRange = A.detectHours(cl);
+        if (hrsRange.clarify) return {items:[],clarify:hrsRange.clarify};
         const dev = extractOpenDeviceBrowser(cl, liveCat);
 
         if (/\b(class|classes|lecture|lectures|teach|teaching|ta\b|doctor|appointment|meeting|busy|unavailable|can't|cannot|no lab)\b/.test(l) && !dev) {
-          if (!days.length || !/\b(?:morning|afternoon|all day|whole day|to|until)\b|[-–]/i.test(cl)) return {clarify:'Which day and time range should I block?',items:[]};
+          if (!days.length || !hrsRange.from || !hrsRange.to) return {clarify:'Which day and time range should I block?',items:[]};
           const tDays = days;
           for (const d of tDays) items.push({ kind: 'unavailable', day: d, from: hrsRange.from, to: hrsRange.to, hard: true, private_reason: cl });
           descriptions.push(`mark ${tDays.map(d => A.DAY_NAMES[d]).join(', ')} (${hrsRange.from}–${hrsRange.to}) unavailable`);
@@ -205,12 +268,9 @@
         }
 
         const durMatch = l.match(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h\b)/);
-        let wantedHours = durMatch ? Number(durMatch[1]) : null;
-        if (wantedHours === null && /\d\s*(?:am|pm)?\s*(?:to|until|[-–])\s*\d/i.test(cl)) {
-          const minutesOf = t => { const [h, m = '0'] = t.split(':'); return Number(h) * 60 + Number(m); };
-          const span = (minutesOf(hrsRange.to) - minutesOf(hrsRange.from)) / 60;
-          if (span > 0) wantedHours = span;
-        }
+        const wantedHours = durMatch ? Number(durMatch[1]) : hrsRange.hours ?? null;
+        if (hrsRange.hours && wantedHours !== hrsRange.hours)
+          return {items:[],clarify:'The time range and duration differ. Which duration should I use?'};
         if (dev) {
           if (!liveCat.includes(dev)) liveCat.push(dev);
           const dlMatch = l.match(/\b(?:by|before|until|due|expires?|degrades?)\s+(?:on\s+)?(monday|mon|tuesday|tues?|wednesday|wed|thursday|thurs?|friday|fri)/);
@@ -392,7 +452,8 @@
     }
 
     return {
-      getState: id => snapshot(id),
+      getState: id => snapshot(restoreTab(id)),
+      saveTab,
       negotiate: id => ({ spokenSummary: recompute(id), state: snapshot(id) }),
       addMember(name) {
         let nextNum = agents.length + 1;
@@ -454,6 +515,8 @@
         return { state: snapshot(id) };
       },
       reset() {
+        try { sessionStorage.removeItem(recoveryId); } catch {}
+        $('recoveryAlert').hidden=true;
         labStart = A.upcomingMondayIso();
         labName = '';
         agents = A.createAgents(A.emptyProfiles());
@@ -470,7 +533,21 @@
     const isGithubPages = /\.github\.io$/i.test(location.hostname);
     if (!useLocalFallback && !isGithubPages && location.protocol.startsWith('http')) {
       try {
-        const r = await fetch(`/api/state?agent=${encodeURIComponent(agentId)}`);
+        const load = () => fetch('/api/state?agent='+encodeURIComponent(agentId), {
+          cache:'no-store', signal:AbortSignal.timeout(localOrigin ? 7000 : 30000)
+        });
+        let r;
+        // Only retry an initial read. Never replay a booking or billable call.
+        if (!appState) {
+          $('accessStatus').textContent='Connecting…';
+          r = await load().catch(()=>null);
+          if (!r || [502,503,504].includes(r.status)) {
+            $('accessStatus').textContent='Reconnecting…';
+            await new Promise(resolve=>setTimeout(resolve,900));
+            r = await load();
+          }
+          $('accessStatus').textContent='Local scheduling';
+        } else r = await load();
         const ct = r.headers.get('content-type') || '';
         if (r.ok && ct.includes('application/json')) {
           const state = await r.json();
@@ -483,10 +560,12 @@
           if (hasLiveServer) $('accessStatus').textContent = 'Gemini Live available';
           return state;
         }
-        if (appState) throw Error('Workspace unavailable. Try again.');
-        useLocalFallback = true;
+        throw Error('Workspace unavailable. Try again.');
       } catch (err) {
         if (appState) throw err;
+        connectionLost = true;
+        $('accessStatus').textContent = 'Server unavailable';
+        $('connectionNotice').hidden = false;
         useLocalFallback = true;
       }
     } else {
@@ -556,6 +635,7 @@
     },
     render: () => voice.render(),
     audible: () => ttsEnabled,
+    rememberKey: key => LabDeviceKey.save(key),
     error: message => outputError(message),
     context: () => ({name:appState.viewer.profile.name, devices:appState.devices}),
     consult: (message,valid) => submitConsultation(message, null, true, true,valid),
@@ -626,7 +706,7 @@
       mic.setAttribute('aria-label', mic.title);
       mic.setAttribute('aria-pressed', String(dictating));
       mic.innerHTML = icon(dictating ? 'stop' : 'mic');
-      orb.title = call ? 'End voice call' : 'Start voice call';
+      orb.title = call ? 'End voice call' : 'Start browser call';
       orb.setAttribute('aria-label', orb.title);
       orb.setAttribute('aria-pressed', String(call));
       $('voiceEntry').hidden = !!mode;
@@ -803,14 +883,23 @@
     try {
       let message = clean;
       // A standalone paraphrase cannot see the agent's unfinished booking.
-      const contextual = appState.viewer.awaitingDetails || selecting || (pending && !revisionOf) || LabIntake.planningHelp(clean) || LabIntake.schedulingGuard(clean) || LabIntake.availabilityQuestion(clean) || A.optionRequest(clean) || /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(clean) || /\btomorrow\b/i.test(clean)
+      const contextual = appState.viewer.awaitingDetails || selecting || (pending && !revisionOf)
+        || LabIntake.planningHelp(clean) || LabIntake.outageMention(clean) || LabIntake.clockRange(clean)
+        || LabIntake.schedulingGuard(clean) || LabIntake.availabilityQuestion(clean) || A.optionRequest(clean) || /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(clean) || /\btomorrow\b/i.test(clean)
         || Object.keys(LabIntake.limits(A.normalizeIntake(LabIntake.spokenRequest(clean))).values).length > 0;
       if (!contextual && !LabIntake.isGreeting(clean) && (reviewKey || (liveCall && hasLiveServer))) {
         const r = await fetch('/api/understand', {method:'POST',redirect:'error',
           headers:{...reviewHeaders(),'Content-Type':'application/json'},
           body:JSON.stringify({text:clean,devices:appState.devices}),signal:AbortSignal.timeout(19000)});
         if (!valid()) { liveStatusNote=''; renderChatFeed(); return; }
-        if (!r.ok) throw Error(r.status===429 ? 'Review quota reached. No change was made.' : 'Gemini is unavailable. Please retry. No change was made.');
+        if (!r.ok) {
+          if (r.status===403 && reviewKey) {
+            reviewKey=''; hasLiveServer=false;
+            $('accessStatus').textContent='Review expired';
+            throw Error('Review access expired. Reopen a valid invitation or use local scheduling. No change was made.');
+          }
+          throw Error(r.status===429 ? 'Review quota reached. No change was made.' : 'Gemini is unavailable. Please retry. No change was made.');
+        }
         const output = await r.json();
         if (output.clarify) {
           liveStatusNote = output.clarify;
@@ -1073,6 +1162,12 @@
     const prof = viewer.profile;
     const neg = appState.negotiation;
     activeAgentId = prof.id;
+    unsent.delete(activeAgentId);
+    if (useLocalFallback) localStore.saveTab(activeAgentId);
+    else {
+      $('recoveryNote').textContent='This workspace stays on the local server until you reset it or restart the server.';
+      try { sessionStorage.setItem('labpal:viewer',activeAgentId); } catch {}
+    }
 
     if (prof.theme?.accent) {
       document.documentElement.style.setProperty('--agent-accent', prof.theme.accent);
@@ -1211,7 +1306,7 @@
     }
     if (!scenes.length) {
       $('clashTabs').innerHTML = '';
-      $('clashSceneDetail').innerHTML = `<p class="empty-line">${neg.remainingClashesCount ? 'Unresolved conflict. Review the requests or availability.' : appState.totalTasksCount ? 'The current requests fit without any overlaps.' : 'No clashes yet — submit overlapping equipment requests across 2+ members to inspect clash resolution.'}</p>`;
+      $('clashSceneDetail').innerHTML = `<p class="empty-line">${neg.remainingClashesCount ? 'Unresolved conflict. Review the requests or availability.' : appState.totalTasksCount ? 'The current requests fit without any overlaps.' : 'No overlapping bookings yet. This view shows each agent’s response when two members request the same equipment at the same time.'}</p>`;
     } else {
       $('clashTabs').innerHTML = scenes.map((sc, idx) => `
         <button type="button" class="clash-tab ${idx === selectedClashIdx ? 'active' : ''}" aria-pressed="${idx === selectedClashIdx}" data-clashidx="${idx}">
@@ -1232,12 +1327,20 @@
       $('clashSceneDetail').innerHTML = slots('beforeStart',
         (review ? 'Still overlapping' : 'Before') + ' · ' + esc(sc.device) + ' · ' + esc(sc.overlapWindow), '#fb7185');
       if (!review) {
+        const stats = sc.moveStats;
+        let selection = '';
+        if (stats?.feasible) {
+          const alternatives = stats.feasible===1 ? 'Only one feasible start remained.' :
+            'Of '+stats.feasible+' feasible start times, the agent chose the lowest-cost plan. Ties favor fewer changes, then an earlier start.';
+          selection = '<p class="tl-desc">'+esc(alternatives)+' '+stats.shifted+' booking'+(stats.shifted===1?'':'s')+' moved in this plan.</p>';
+        }
         $('clashSceneDetail').insertAdjacentHTML('beforeend',
           slots('afterStart', 'After round ' + sc.round, '#34d399') + `
-          <div class="scene-box">
+          <div class="scene-box decision">
             <h4>Why the slot changed</h4>
             <p class="tl-desc">${esc(sc.whySummary)}</p>
             <p class="tl-desc">${esc(memberName(sc.winner))} kept the slot. ${esc(memberName(sc.yielder))} moved${sc.bid ? ' and received ' + sc.bid + ' credit' + (sc.bid === 1 ? '' : 's') : ''}.</p>
+            ${selection}
             ${sc.alternativesRejected?.length ? `<details><summary>Other times considered</summary>
               ${sc.alternativesRejected.map(alt => `<p class="tl-desc">${esc(alt.slotLabel)} · ${esc(alt.reason)}</p>`).join('')}
             </details>` : ''}
@@ -1618,26 +1721,77 @@
   });
 
   bindVoiceCleanup();
-  $('geminiCall').onclick = () => {
+  let useSavedKey = false;
+  let savedKeyAvailable = false;
+  function showKeyMode(saved, canStore) {
+    useSavedKey = saved;
+    $('liveKey').value = '';
+    $('rememberKey').checked = false;
+    $('liveKeyLabel').hidden = saved || hasLiveServer;
+    $('liveKey').required = !saved && !hasLiveServer;
+    $('rememberLabel').hidden = saved || hasLiveServer || !canStore;
+    $('savedKeyActions').hidden = hasLiveServer || !savedKeyAvailable;
+    $('changeKey').textContent = saved ? 'Use another key' : 'Use saved key';
+    $('liveAccess').textContent = reviewKey ? 'This private invitation covers a limited number of calls.'
+      : hasLiveServer ? 'Uses the Gemini key configured on this local server.'
+      : saved ? 'Using the key saved in this browser. Anyone with access to this browser profile can use it.'
+      : (location.protocol==='file:' ? 'This is a local file. Open the local server URL to use its configured key. ' : '')
+        + 'Your key goes directly to Google for a single-use token. '
+        + (canStore ? 'Only remember it on a personal computer. Other users of this browser profile can use it.'
+          : 'Storage is unavailable. This call will use your key once.');
+    if (!saved && !hasLiveServer) {
+      const link = document.createElement('a');
+      link.href = 'https://aistudio.google.com/apikey';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = 'Get a Gemini key';
+      $('liveAccess').append(' ',link);
+    }
+  }
+  $('geminiCall').onclick = async () => {
     if (busy || !voiceAvailable()) return;
     exitVoice();
-    $('liveKey').value = '';
-    $('liveKeyLabel').hidden = hasLiveServer;
-    $('liveKey').required = !hasLiveServer;
-    $('liveAccess').innerHTML = reviewKey ? 'This invitation covers a limited number of calls. No personal key is required.' : hasLiveServer ? 'Uses the Gemini key configured on this local server.'
-      : 'Your key goes directly to Google to request a single-use token. LabPal does not save it. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a Gemini key</a>';
+    savedKeyAvailable = false;
+    let canStore = !hasLiveServer && LabDeviceKey.available();
+    if (canStore) {
+      try { savedKeyAvailable = await LabDeviceKey.has(); }
+      catch { canStore = false; }
+    }
+    if (busy || !voiceAvailable() || $('liveDialog').open) return;
+    showKeyMode(savedKeyAvailable,canStore);
     $('liveDialog').showModal();
+  };
+  $('changeKey').onclick = () => {
+    showKeyMode(!useSavedKey,true);
+    if (!useSavedKey) $('liveKey').focus();
+  };
+  $('forgetKey').onclick = async () => {
+    try {
+      await LabDeviceKey.forget();
+      savedKeyAvailable = false;
+      showKeyMode(false,true);
+      $('liveAccess').prepend('Saved key removed. ');
+      $('liveKey').focus();
+    } catch { $('liveAccess').textContent = 'Could not remove the key. Please try again.'; }
+  };
+  $('dismissRecovery').onclick = () => { $('recoveryAlert').hidden=true; };
+  $('retryConnection').onclick = () => {
+    if (appState && (appState.totalTasksCount || appState.viewer.pendingProposal || appState.directory.length>1) &&
+        !confirm('Reconnect to the server workspace? Your offline schedule stays in this tab.')) return;
+    if (invitation) history.replaceState(null,'',location.pathname+location.search+'#review='+encodeURIComponent(invitation));
+    location.reload();
   };
   $('cancelLive').onclick = () => $('liveDialog').close();
   $('liveDialog').onclose = () => { $('liveKey').value = ''; };
   $('liveForm').onsubmit = event => {
     event.preventDefault();
-    const key = $('liveKey').value.trim();
+    const key = hasLiveServer ? '' : useSavedKey ? LabDeviceKey.read : $('liveKey').value.trim();
+    const remember = !hasLiveServer && !useSavedKey && $('rememberKey').checked;
     if (busy || (!key && !hasLiveServer)) return;
     $('liveKey').value = '';
     $('liveDialog').close();
     outputError('');
-    if (voiceAvailable()) live.start(key);
+    if (voiceAvailable()) live.start(key,remember);
   };
   $('micBtn').onclick = () => voice.mode === 'dictation' ? voice.stopDictation() : voice.start('dictation');
   $('orbStage').onclick = () => live.active || voice.mode === 'call' ? exitVoice() : voice.start('call');
@@ -1745,8 +1899,15 @@
   /* ---------- Bootstrap ---------- */
   (async () => {
     startCanvasEngine();
+    try { activeAgentId = sessionStorage.getItem('labpal:viewer') || activeAgentId; } catch {}
     appState = await apiGetState(activeAgentId);
     activeAgentId = appState.viewer.profile.id;
+    $('askInput').value = unsent.get(activeAgentId) || '';
     renderAll();
+    window.addEventListener('pagehide', () => {
+      if (!useLocalFallback || !appState) return;
+      unsent.set(activeAgentId,$('askInput').value);
+      localStore.saveTab(activeAgentId);
+    });
   })();
 })();

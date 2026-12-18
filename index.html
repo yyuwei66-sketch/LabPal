@@ -39,6 +39,8 @@
       <span id="accessStatus">Local scheduling</span><span id="scheduleWarning" role="status" hidden></span>
       <button id="newMember" data-icon="plus">Add member</button>
     </header>
+    <div id="connectionNotice" role="alert" hidden>Working offline. Server bookings and Gemini are unavailable. <button type="button" class="btn-ghost" id="retryConnection">Reconnect</button></div>
+    <div class="recovery-strip"><span id="recoveryAlert" role="status" hidden></span><button type="button" id="dismissRecovery">Dismiss</button></div>
     <section id="view-overview">
       <article id="heroCard">
         <header class="welcome">
@@ -78,8 +80,8 @@
           <textarea id="askInput" rows="2" placeholder="Describe what you’d like to schedule…" aria-label="Message LabPal"></textarea>
           <div class="composer-tools">
             <div id="voiceEntry">
-              <button type="button" id="geminiCall" data-icon="wave" aria-haspopup="dialog">Gemini Live</button>
-              <button type="button" id="startCall" data-icon="phone" title="Browser call" aria-label="Browser call">Call</button>
+              <button type="button" id="geminiCall" title="Real-time audio with Google Gemini. Uses Gemini API quota." data-icon="wave" aria-haspopup="dialog">Gemini Live</button>
+              <button type="button" id="startCall" data-icon="phone" title="Browser speech recognition and readback. No Gemini key required." aria-label="Browser call">Browser call</button>
             </div>
             <button type="button" id="micBtn" title="Dictate text" aria-label="Dictate text" aria-pressed="false" data-icon="mic"></button>
             <button type="submit" id="sendBtn" title="Send message" aria-label="Send message" data-icon="up"></button>
@@ -175,6 +177,7 @@
       <button id="closeDrawerBtn" data-icon="close" aria-label="Close settings"></button>
     </div>
     <div id="drawerBody"></div>
+    <p class="tl-desc" id="recoveryNote"></p>
     <button id="resetWorkspaceBtn" class="btn-ghost">Reset workspace</button>
   </dialog>
   <dialog class="glass-modal" id="liveDialog" aria-labelledby="liveTitle">
@@ -182,10 +185,15 @@
       <h3 id="liveTitle">Gemini Live</h3>
       <p>Talk to LabPal and interrupt at any time. Only the Confirm button can apply a draft.</p>
       <p>Starting a call sends microphone audio, the current member’s name, equipment names and scheduling replies to Google. Gemini API usage may be billed.</p>
-      <label id="liveKeyLabel">Your Gemini API key for this call
+      <label id="liveKeyLabel">Your Gemini API key
         <input type="password" id="liveKey" class="drawer-input" autocomplete="off" placeholder="Gemini API key">
       </label>
-      <p id="liveAccess"></p>
+      <label id="rememberLabel" hidden><input type="checkbox" id="rememberKey"> Remember on this browser</label>
+      <div id="savedKeyActions" hidden>
+        <button type="button" id="changeKey" class="btn-ghost">Use another key</button>
+        <button type="button" id="forgetKey" class="btn-ghost">Forget saved key</button>
+      </div>
+      <p id="liveAccess" role="status"></p>
       <div class="modal-actions">
         <button type="button" id="cancelLive" class="btn-ghost">Cancel</button>
         <button type="submit" class="btn-accent">Start live call</button>
@@ -272,6 +280,7 @@
   <script src="agents.js"></script>
   <script src="negotiate.js"></script>
   <script src="voice.js"></script>
+  <script src="key-store.js"></script>
   <script src="live.js"></script>
   <script src="app.js"></script>
 </body>

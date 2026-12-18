@@ -14,6 +14,8 @@ const LabIntake = (() => {
   // Correct the assistant's name only when it is being addressed. Keep the
   // original audio transcript intact for Restore and incremental captions.
   function normalizeAddress(text) {
+    // A greeting or a comma before a request distinguishes an address from equipment.
+    text = text.replace(/^\s*(?:(?:hi|hello|hey|okay|ok)[\s,!.]+(?:(?:okay|hey)[\s,]+)?lap[ -]?top\b(?=\s*(?:[,.!?]|$|(?:I|we|can you|could you|please|book|schedule|what|how|let['’]s|my name)\b))|lap[ -]?top(?=,\s*(?:I|we|can you|could you|please|book|schedule)\b))/i, 'Hi LabPal');
     return text.replace(/^\s*(?:(?:hi|hello|hey|okay|ok|play)[\s,!.]+(?:(?:okay|hey)[\s,]+)?|(?=(?:lab|love)[ -]*pal(?:[,.!?]|$)))(?:(?:lab|lap|love|lov|lav)[ -]*(?:pal|paul|pall)|lepau)\b[\s,]*/i,
       (match, offset, input) => /^[.!?]|^$/.test(input.slice(match.length)) ? 'Hi LabPal' : 'Hi LabPal, ');
   }
@@ -57,6 +59,15 @@ const LabIntake = (() => {
       .replace(/\s+/g, ' ').trim();
     // Replace only matched pairs of the same kind. Do not erase an exclusion
     // ("not Wednesday") or guess a different name from its sound.
+    // Resolve a correction of the entire interval before replacing single
+    // times. Otherwise the old end can be paired with the new start.
+    const edge = clockNumber + '(?::\\d{2})?(?:\\s*(?:am|pm))?';
+    const interval = edge + '\\s*(?:to|until|[-–])\\s*' + edge;
+    const correctedRange = new RegExp('(?<![\\w:.+-])'+interval+'\\b'+repair+'(?:from )?('+interval+')\\b','gi');
+    while (correctedRange.test(s)) {
+      correctedRange.lastIndex = 0;
+      s = s.replace(correctedRange,'$1');
+    }
     for (const unit of [day, time, number + '\\s*(?:hours?|hrs?)', 'morning|afternoon']) {
       const pair = new RegExp('\\b(?:' + unit + ')\\b' + repair + '(?:on |at )?(' + unit + ')\\b', 'gi');
       // A second repair may refer to the value that survived the first.
@@ -72,6 +83,7 @@ const LabIntake = (() => {
       .replace(/\b([MTWF][a-z]+day) (am|pm)\b/gi, (_, d, m) => d + (m.toLowerCase() === 'pm' ? ' afternoon' : ' morning'))
       .replace(/\bi\b/g, 'I')
       .replace(/\b(my name is [\p{L}'’-]+) (?:and )?(?=I (?:need|want|have|would|am)\b)/giu, '$1. ')
+      .replace(/\b(am|pm|[0-9]:[03]0),\s+for (?=(?:one|two|three|four|five|six|seven|eight|nine|ten|an?|\d+(?:\.\d+)?) (?:hours?|minutes?)\b)/gi,'$1 for ')
       .replace(/\b(my schedule|my timetable) so I\b/gi, '$1. I')
       .replace(/\b(pm|am|morning|afternoon) (?=(?:Monday|Tuesday|Wednesday|Thursday|Friday)\b)/gi, '$1, ')
       .replace(/\s+(?:and )?I also /g, '. I also ')
@@ -86,10 +98,40 @@ const LabIntake = (() => {
     return text.match(/^(?:is|will)\s+(?:the\s+)?(.{1,60}?)\s+(?:be\s+)?(?:available|free)\s+(.+?)\s*[?.!]*$/i);
   }
 
+  // Both local parsers use the same interval. An explicit AM/PM takes
+  // precedence over the lab-hours convention for an unqualified "1 to 3".
+  const rangePattern = /(?<![\w:.+-])(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|until|[-–])\s*(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm))?\b(?![:\d-]|\s*(?:hours?|hrs?|minutes?|mins?)\b)/i;
+
+  function clockRange(text) {
+    const m = text.match(rangePattern);
+    if (!m) return null;
+    const value = (h,min,mer) => {
+      if (mer && (+h<1 || +h>12) || ![0,30].includes(Number(min||0))) return NaN;
+      const hour = mer ? +h%12 + (/pm/i.test(mer)?12:0)
+        : +h>=1 && +h<=6 && !h.startsWith('0') ? +h+12 : +h;
+      return hour + Number(min||0)/60;
+    };
+    const start=value(m[1],m[2],m[3]), end=value(m[4],m[5],m[6]);
+    if (!(start>=8 && start<end && end<=18))
+      return {clarify:'Please give a start and a later end within 08:00 to 18:00, in half-hour steps.'};
+    return {from:clock(start),to:clock(end),hours:end-start};
+  }
+
+  function outageMention(text) {
+    return /\b(?:outage|broken|(?<!write )(?<!note )down|maintenance|downtime|out of service)\b/i.test(text) ||
+      /\b(?:is|will be|was|mark .{1,50} as) unavailable\b/i.test(text) && !/\b(?:I|he|she|they|we|samples?)\b/i.test(text);
+  }
+
   function schedulingGuard(text) {
     text = cleanSpeech(text);
     if (/\b\d{1,2}:(?!00|30)\d{2}\b|\b\d{1,2}:(?!00|30)\d{2}[ap]m\b/i.test(text))
       return 'Please choose a time on the hour or half hour. I haven’t rounded your time.';
+    if (!/\b(?:move|change|reschedule|shift)\b/i.test(text)) {
+      const range = clockRange(text);
+      if (range?.clarify) return range.clarify;
+      const multiple = range && rangePattern.test(text.replace(rangePattern,''));
+      if (multiple && /\bor\b/i.test(text)) return 'Which of those time ranges should I use?';
+    }
     if (/\b(?:not asking (?:you )?to|(?:don['’]t|do not|no longer) need|not looking to|not planning to)\b/i.test(text))
       return 'I left the calendar and any open draft unchanged. What would you like to do instead?';
     if (/\b(?:hours?|minutes?|hrs?|mins?)\s+or\s+(?:maybe )?\w+\s+(?:hours?|minutes?|hrs?|mins?)\b|(?:\d+|one|two|three|four)\s+or\s+\w+\s+(?:hours?|minutes?)\b/i.test(text))
@@ -118,6 +160,10 @@ const LabIntake = (() => {
     const hours = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
     const spokenClock = new RegExp('(?<!:)\\b(half past )?('+hours.slice(1).join('|')+'|\\d{1,2})\\s+(?:in the (morning|afternoon)|(am|pm))\\b','gi');
     const phrase = cleanSpeech(raw)
+      .replace(new RegExp('\\bfrom ('+clockNumber+') (to|until) ('+clockNumber+')\\b(?!:|\\s+(?:hours?|minutes?))','gi'),
+        (_,a,sep,b)=>'from '+clockValue(a)+' '+sep+' '+clockValue(b))
+      .replace(new RegExp('\\bat ('+clockNumber+')\\b(?=\\s+(?:on|for|next|this|'+day+')\\b|[,.!?]?$)','gi'),
+        (match,n)=>{ const h=clockValue(n); return h>=8 && h<=12 ? 'at '+h+':00' : match; })
       .replace(/\ba couple of hours\b/gi,'2 hours')
       .replace(/\bat (\w+) on (\w+day) (morning|afternoon)\b/gi,'on $2 at $1 in the $3')
       .replace(new RegExp('\\b('+hours.slice(1).join('|')+'|\\d{1,2}) thirty(?: in the (morning|afternoon)| (am|pm))\\b','gi'),
@@ -148,17 +194,7 @@ const LabIntake = (() => {
       .replace(/^(?:please )?(?:(?:can|could|may|would) (?:i|we) (?:get|grab|have|use|reserve|book)|(?:can|could|would) you (?:pencil me in for|book|reserve))\s+/i,'I need ')
       .replace(/\bI (?:can['’]t|cannot) (?:make it|come|start) before\b/gi,'not before')
       .replace(/\bnext (Monday|Tuesday|Wednesday|Thursday|Friday)\b(?! next week)/gi,'$1 next week')
-      .replace(/^(I need .+)\?$/i,'$1')
-      .replace(/^(I need [^,.!?]+?) from (\d{1,2})(?::(00|30))?\s*(am|pm)? to (\d{1,2})(?::(00|30))?\s*(am|pm)\b/i,
-        (original,lead,h1,m1,a1,h2,m2,a2)=>{
-          if (/\b(?:hours?|minutes?|busy|unavailable)\b/i.test(lead) || +h1>12 || +h2>12 || !+h1 || !+h2) return original;
-          const clock=(h,m,ap)=>Number(h)%12+Number(m||0)/60+(/^pm$/i.test(ap)?12:0);
-          const end=clock(h2,m2,a2);
-          const possible=(a1?[a1]:['am','pm']).map(ap=>clock(h1,m1,ap)).filter(start=>start>=8 && start<end);
-          if (possible.length!==1 || end>18) return original;
-          const start=possible[0],duration=end-start;
-          return lead+' for '+duration+' hour'+(duration===1?'':'s')+' at '+Math.floor(start)+':'+(m1||'00');
-        });
+      .replace(/^(I need .+)\?$/i,'$1');
   }
 
   function introduction(text) {
@@ -262,14 +298,27 @@ const LabIntake = (() => {
     return value;
   }
 
+  // Short catalog names must not absorb a different model, numbered unit or
+  // word (PCR / qPCR, HPLC-1 / HPLC-10). Prefer an explicit name in the request.
+  function mentionsDevice(text, name) {
+    const escaped = name.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+    return new RegExp('(?:^|[^\\w-])' + escaped + '(?![\\w-]|\\s+\\d+\\b(?![:.]|\\s*(?:am|pm|h|hrs?|hours?|mins?|minutes?)\\b))','i').test(text);
+  }
+
+  function namedDevices(text,catalog) {
+    const found = catalog.filter(d => !invalidResource(d) && mentionsDevice(text,d));
+    return found.filter(d => !found.some(other => other !== d && mentionsDevice(other,d) && other.length>d.length));
+  }
+
   function resource(text, catalog, followUp) {
-    const known = catalog.filter(d => !invalidResource(d) && text.toLowerCase().includes(d.toLowerCase()));
-    if (known.length === 1) return known[0];
     // In "scanner for two hours on Monday", "on" introduces a date.
     // In "two hours on the scanner", it introduces the resource.
     const parts = text.split(/\b(?:use|using|book|reserve|need|hours? (?:on|with)|instrument is|equipment is)\s+/i);
     if (!followUp || parts.length > 1 && /^(?:i|we|please|i would like to)\s*$/i.test(parts[0])) parts.shift();
-    return parts.reverse().map(resourceName).find(Boolean) || '';
+    const candidate = parts.reverse().map(resourceName).find(Boolean);
+    if (candidate) return candidate;
+    const known = namedDevices(text,catalog);
+    return known.length===1 ? known[0] : '';
   }
 
   function localDate(now = new Date()) {
@@ -327,8 +376,14 @@ const LabIntake = (() => {
     // Bind a time-only boundary only to a single, unambiguous booking day.
     const dates = windows(text);
     const anchors = (dates.length ? dates : periods).filter(w => !w.excluded);
+    if (!anchors.length && !dates.length && new RegExp('\\b(?:before|after) '+timeOfDay+'\\b','i').test(text) &&
+        !/\b(?:busy|meeting|class|unavailable|samples?|specimens?|materials?)\b/i.test(text)) {
+      return {values, text, clarify:'Which weekday does this time limit apply to?', undated:raw};
+    }
     if (anchors.length === 1) {
-      for (const [kind,prefix] of [['ready',ready],['deadline',due]]) {
+      // "Tuesday before 11 am" limits the end, not the preferred start.
+      // Keep the weekday in the request when inserting the anchored limit.
+      for (const [kind,prefix] of [['ready','(?:'+ready+'|after)'],['deadline','(?:'+due+'|before)']]) {
         const implicit = new RegExp('\\b(' + prefix + ')\\s+(?:at )?' + timeOfDay + '\\b','gi');
         text = text.replace(implicit, (_,lead,time) => lead + ' ' + label(anchors[0]) + ' at ' + time);
         take(kind,prefix);
@@ -345,7 +400,49 @@ const LabIntake = (() => {
     return {values, text:text.replace(/\s+/g,' ').replace(/(?:[,.; ]|\band|\bbut)+$/gi,'').trim(),clarify};
   }
 
+  // Keep each range paired with its own day and resource. Inherit only a
+  // missing resource on a dated continuation, or a single established day.
+  function intervals(text,catalog,canonicalize) {
+    const ranges = [...text.matchAll(new RegExp(rangePattern.source,'gi'))];
+    if (ranges.length<2 || !/\b(?:book|reserve|need|use|using)\b/i.test(text) ||
+        /\b(?:busy|meeting|unavailable|class|move|repeat|cancel|reschedule|deadline|maintenance)\b/i.test(text)) return null;
+    const ask = {items:[],clarify:'Please give the instrument, weekday and one time range for each step. I haven’t created a partial draft.'};
+    const parts = text.split(/\s*(?:[,;.]?\s*(?:\band then\b|\bthen\b|\band\b|[,;]|\.(?=\s)))\s*/i);
+    if (parts.length!==ranges.length || /\b(?:not|except|avoid|or|before|after|instead|hours?|minutes?)\b/i.test(text)) return ask;
+    const items = [], descriptions = [];
+    for (const [i,part] of parts.entries()) {
+      const interval = part.match(rangePattern), range = clockRange(part);
+      if (!range?.hours) return ask;
+      const dates = windows(part);
+      if (dates.length>1 || dates[0]?.excluded) return ask;
+      const dayIndex = dates[0]?.day ?? items.at(-1)?.day;
+      if (dayIndex==null) return ask;
+      const base = part.replace(interval[0],' ').replace(/\b(?:on|from|at|next week|this week|week [12]|monday|tuesday|wednesday|thursday|friday)\b/gi,' ')
+        .replace(/^(?:\s*(?:i |we )?(?:also )?(?:need to use|need|use|using|book|reserve)\b\s*)/i,'')
+        .replace(/[.!?]+$/,'').replace(/\s+/g,' ').trim();
+      const device = base ? resourceName(base) : items.at(-1)?.device;
+      if (!device || namedDevices(part,catalog).length>1) return ask;
+      const name = canonicalize(device,catalog);
+      const then = i>0 && /\bthen\b/i.test(text.slice(ranges[i-1].index+ranges[i-1][0].length,ranges[i].index));
+      if (then && (dayIndex<items.at(-1).day || dayIndex===items.at(-1).day && range.from<clockRange(parts[i-1]).to))
+        return {items:[],clarify:'The next step starts before the previous one ends. What time should it start?'};
+      items.push({kind:'add_task',day:dayIndex,device:name,from:range.from,hours:range.hours,seqAfterPrev:then});
+      descriptions.push((then?'then ':'')+name+' on '+label({day:dayIndex})+' '+range.from+'–'+range.to);
+    }
+    return {intent:'add_task',items,source:'local',readback:'Draft: '+descriptions.join('; ')+'. Confirm to coordinate all steps?'};
+  }
+
   function schedule(text, previous, catalog, canonicalize, bounds = {}) {
+    // A single explicit interval supplies both length and start, including
+    // when the day or instrument is supplied in a later turn.
+    const range = clockRange(text);
+    if (range?.hours && !text.match(hoursPattern) &&
+        !/\b(?:and|or|busy|unavailable|meeting|maintenance|outage|after|before|by|move|change|cancel|repeat|reschedule)\b/i.test(text)) {
+      const interval = text.match(rangePattern);
+      const lead = text.slice(0, interval.index).replace(/\b(?:from|at)\s*$/i,'');
+      const rest = text.slice(interval.index + interval[0].length);
+      if (!rangePattern.test(rest)) text = lead + 'at ' + range.from + ' for ' + range.hours + ' hours' + rest;
+    }
     const purpose = text.match(/\b(?:for|run|do|schedule|plan|start|conduct|perform)\s+(?:(?:the|my|our|an?)\s+)?([\w-]+(?: [\w-]+){0,5} experiment)\b/i)?.[1];
     const details = purpose ? text.replace(purpose, '').trim() : text;
     const week = /\b(?:this week|week 1)\b/i.test(text) ? '' :
@@ -367,11 +464,17 @@ const LabIntake = (() => {
     const timeHint = details.match(/\b(?:morning|afternoon|all day|\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})\b/i)?.[0];
     if (follow && !device && !hours.length && !periods.length && !timeHint && !purpose) return null;
     if (periods.some(w=>w.invalid)) return {clarify:'Please choose a start between 08:00 and 17:30 on a half-hour boundary.'};
+    if (periods.length===1 && periods[0].description && !periods[0].full && hours.length===1 &&
+        periods[0].start+hours[0]>periods[0].end && !follow) {
+      const w = periods[0];
+      return {clarify:'The full session must fit before '+clock(w.end)+' on '+label(w)+'. What earlier start or shorter duration works?',
+        context:{week,device:device ? canonicalize(device,catalog) : '',periods,hours:hours[0],purpose}};
+    }
     // Leave fully specified single requests to the standard parser, preserving
     // the user's exact wording for Edit and any additional constraints.
     if (!follow && !purpose && periods.length === 1 && periods[0].description && device && hours.length && !generic && !(Object.keys(bounds).length && /morning|afternoon/.test(periods[0].description)) && !/\bmy (?:schedule|timetable)\b/i.test(text)) return null;
     if (!follow && !purpose && !generic && !device && !hours.length && !periods.length) return null;
-    if (new Set(hours).size > 1 || catalog.filter(d => text.toLowerCase().includes(d.toLowerCase())).length > 1) return null;
+    if (new Set(hours).size > 1 || namedDevices(text,catalog).length > 1) return null;
     if (follow && !periods.length) periods = previous.periods;
     const hint = timeHint || (follow && previous.timeHint);
     if (hint && periods.length === 1 && (!periods[0].description || (timeHint && periods === previous?.periods))) {
@@ -401,7 +504,7 @@ const LabIntake = (() => {
     const skip = plan.periods.filter(w => w.excluded).map(label);
     const avoid = skip.length ? ' Skip ' + skip.join(', ') + '.' : '';
     const clarify = (question, context = plan) => ({context, intent:'chat', items:[], clarify:question, source:'local'});
-    const goal = plan.purpose ? ' for the ' + plan.purpose : '';
+    const goal = plan.purpose ? (/^(?:my|our|the|an?)\s/i.test(plan.purpose) ? ' for ' : ' for the ') + plan.purpose : '';
     if (skip.length && !wanted.length) return clarify('I’ll leave ' + skip.join(', ') + ' out. Which days work for you?', plan);
     if (wanted.length < 2) {
       if (!plan.device) return clarify('Which instrument or shared space do you need' + goal + '?');
@@ -441,12 +544,12 @@ const LabIntake = (() => {
     if (invalidResource(device)) clarify = 'Which instrument or shared space do you need?';
     else if (!duration) clarify = 'How long do you need the ' + device + '?';
     else if (!Number.isInteger(weekday)) clarify = 'Which day should I plan for the ' + device + '?';
-    else if (!/\b(?:morning|afternoon|\d{1,2}:\d\d|\d{1,2}\s*(?:am|pm)|(?:from|at) \d{1,2})\b/i.test(text)) {
+    else if (!clockRange(text)?.hours && !/\b(?:morning|afternoon|\d{1,2}:\d\d|\d{1,2}\s*(?:am|pm)|(?:from|at) \d{1,2})\b/i.test(text)) {
       clarify = 'What time would you like to start on the ' + device + '?';
     }
     return clarify ? {intent:'chat', items:[], clarify, source:'local'} : null;
   }
 
-  return { spokenRequest, schedulingGuard, availabilityQuestion, normalizeAddress, isGreeting, localDate, resolveTomorrow, limits, cleanSpeech, introduction, recognize, schedule, windows, planningHelp, invalidResource, missingBooking };
+  return { intervals, outageMention, clockRange, mentionsDevice, namedDevices, spokenRequest, schedulingGuard, availabilityQuestion, normalizeAddress, isGreeting, localDate, resolveTomorrow, limits, cleanSpeech, introduction, recognize, schedule, windows, planningHelp, invalidResource, missingBooking };
 })();
 if (typeof module !== 'undefined') module.exports = LabIntake;

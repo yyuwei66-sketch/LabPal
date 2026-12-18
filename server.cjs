@@ -215,7 +215,12 @@ function sendJson(res, status, payload) {
   res.end(JSON.stringify(payload));
 }
 
-function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = process.env.RENDER === 'true', gateway } = {}) {
+function isHosted() {
+  return process.env.LABPAL_CLOUD === 'true' || process.env.RENDER === 'true' ||
+    Boolean(process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_PUBLIC_DOMAIN);
+}
+
+function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = isHosted(), gateway } = {}) {
   if (cloud) gateway ||= require('./cloud.cjs').createGateway();
   const store = createWorkspaceState();
   const getLiveKey = () => liveKey ?? geminiKey();
@@ -378,7 +383,7 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = proces
 
       const rel = url.pathname === '/' ? '/index.html' : url.pathname;
       if (!['/index.html', '/style.css', '/appearance.js', '/app.js', '/agents.js', '/engine.js',
-        '/intake.js', '/negotiate.js', '/live.js', '/voice.js'].includes(rel)) {
+        '/intake.js', '/negotiate.js', '/live.js', '/key-store.js', '/voice.js'].includes(rel)) {
         return sendJson(res, 404, {error: 'Not found'});
       }
       const safePath = path.normalize(path.join(__dirname, rel));
@@ -400,10 +405,10 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = proces
 if (require.main === module) {
   const port = Number(process.env.PORT) || 3000;
   const { server } = createAppServer();
-  const llm = process.env.RENDER === 'true' ? null : LLM.getLlmStatus();
-  server.listen(port, process.env.RENDER === 'true' ? '0.0.0.0' : '127.0.0.1', () => {
+  const llm = isHosted() ? null : LLM.getLlmStatus();
+  server.listen(port, isHosted() ? '0.0.0.0' : '127.0.0.1', () => {
     const address = 'http://127.0.0.1:' + server.address().port + '/';
-    if (process.env.RENDER === 'true') return console.log('LabPal review service ready.');
+    if (isHosted()) return console.log('LabPal review service ready.');
     console.log('LabPal server running at ' + address);
     console.log('Gemini Live key ' + (geminiKey() ? 'configured' : 'not configured'));
     if (process.platform === 'win32' && process.argv.includes('--open')) {

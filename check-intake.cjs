@@ -246,7 +246,7 @@ async function checkCorrections() {
 async function check() {
   await checkCorrections();
   await checkSpokenRequests();
-  for (const phrase of ['Hi love pal','Hi, Love Pal!', 'Hey lap pal','Hello Lab Paul','HI LOVEPAL','Hi, LabPal', 'Hi lab-pal']) {
+  for (const phrase of ['Hey laptop!', 'Hi Lap Top', 'Hello, laptop.', 'Hi love pal','Hi, Love Pal!', 'Hey lap pal','Hello Lab Paul','HI LOVEPAL','Hi, LabPal', 'Hi lab-pal']) {
     const clean = intake.cleanSpeech(phrase);
     assert.ok(intake.isGreeting(clean), clean);
     assert.equal(intake.cleanSpeech(clean),clean);
@@ -254,6 +254,10 @@ async function check() {
   for (const phrase of ['I love Pal', 'I need a laptop', 'Book Lab Paul on Monday', 'My name is Love Pal', 'Hi, I love palm trees']) {
     assert.equal(intake.cleanSpeech(phrase),phrase);
   }
+  for (const start of ['Hey laptop, ', 'Laptop, ', 'Hi Lap Top ']) {
+    assert.equal(intake.cleanSpeech(start + 'I need a laptop'), 'Hi LabPal, I need a laptop');
+  }
+  assert.equal(intake.cleanSpeech('Book a laptop for Tuesday'), 'Book a laptop for Tuesday');
   const greeter = createWorkspaceState().getAgent('agent_1');
   const greet = () => greeter.consult('Hi love pal',{},[],()=>assert.fail('Greeting should not require parsing'));
   assert.match((await greet()).consultation.reply,/Hi! I'm LabPal/);

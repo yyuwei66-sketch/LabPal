@@ -38,7 +38,7 @@ async function understand(text, devices, signal, key=geminiKey()) {
 
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 function createGateway({key=geminiKey(), hash=process.env.REVIEW_HASH, until=process.env.REVIEW_UNTIL,
-    origin=process.env.RENDER_EXTERNAL_URL, issue=Live.issueToken, interpret=understand}={}) {
+    origin=process.env.LABPAL_ORIGIN || (process.env.RAILWAY_PUBLIC_DOMAIN ? "https://" + process.env.RAILWAY_PUBLIC_DOMAIN : process.env.RENDER_EXTERNAL_URL), issue=Live.issueToken, interpret=understand}={}) {
   const expiry = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(until || '') ? Date.parse(until) : NaN;
   const validWindow = expiry <= Date.now() + 7*24*60*60*1000;
   let allowedOrigin;
