@@ -383,7 +383,8 @@ function createAppServer({ liveKey, issueToken = Live.issueToken, cloud = isHost
 
       const rel = url.pathname === '/' ? '/index.html' : url.pathname;
       if (!['/index.html', '/style.css', '/appearance.js', '/app.js', '/agents.js', '/engine.js',
-        '/intake.js', '/negotiate.js', '/live.js', '/key-store.js', '/voice.js'].includes(rel)) {
+        '/intake.js', '/negotiate.js', '/live.js', '/key-store.js', '/voice.js',
+        '/demo-sophia.png', '/demo-alex.png', '/demo-maya.png'].includes(rel)) {
         return sendJson(res, 404, {error: 'Not found'});
       }
       const safePath = path.normalize(path.join(__dirname, rel));

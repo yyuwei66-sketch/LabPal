@@ -22,7 +22,7 @@ async function exercise(browser, mobile) {
     const req = route.request(), u = new URL(req.url());
     if (req.url().startsWith(site) && req.method() === 'GET') {
       if (u.pathname === '/api/state') return route.fulfill({json:{browserWorkspace:true,reviewAvailable:false}});
-      if (/^\/(?:[a-z-]+\.(?:css|js))?$/.test(u.pathname))
+      if (/^\/(?:[a-z-]+\.(?:css|js)|demo-(?:sophia|alex|maya)\.png)?$/.test(u.pathname))
         return route.fulfill({path:path.resolve(u.pathname.slice(1) || 'index.html')});
     }
     errors.push(req.method()+' '+u.pathname);
@@ -47,7 +47,11 @@ async function exercise(browser, mobile) {
     assert(await fit());
     await page.waitForSelector('#demoBrief');
     assert.equal(await page.locator('[data-scenario]').count(), 0);
-    assert.deepEqual(await page.locator('#demoCast span').allTextContents(),
+    const portraits = page.locator('#demoCast img');
+    assert.deepEqual(await portraits.evaluateAll(images=>images.map(img=>img.getAttribute('src'))),
+      ['demo-sophia.png','demo-alex.png','demo-maya.png']);
+    await portraits.evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
+    assert.deepEqual(await page.locator('.demo-person > div').allTextContents(),
       ['Sophia by 1 PM','Alex by 11 AM','Maya by 10 AM']);
     await page.waitForSelector('[data-action=confirm-yes]');
     assert.equal(await page.innerText('#workspaceLabel'), 'Demo · '+device);
@@ -93,16 +97,25 @@ async function exercise(browser, mobile) {
     await page.click('[data-clashidx="1"]');
     assert.match(await page.innerText('#exchange'), /Sophia[\s\S]*11:00/);
     await inspect();
-    assert.match(await body(), /3 initial conflicts/);
+    assert.match(await page.innerText('#inspectSummary'), /3 initial conflicts · 2 rounds · 0 unresolved/);
     assert.deepEqual(await page.locator('.ix-track span').allTextContents(), ['CLASH','OFFER','ACCEPT','COMMIT']);
     assert.match(await body(), /3 feasible starts/);
     assert.match(await body(), /11:30/);
+    assert.match(await page.innerText('.ix-slide'), /11:00–12:00/);
+    assert.equal(await page.locator('.ix-ghost').count(), 1);
+    const tick = page.locator('.ix-ruler span').last();
+    assert.equal(await tick.innerText(),'12:00');
+    assert(await tick.evaluate(el=>el.offsetHeight<=el.parentElement.clientHeight+1));
     assert(await fits());
     await page.click('[data-round="0"]');
     assert.match(await body(), /1 feasible start/);
     await page.click('#inspectorNext');
-    assert.deepEqual(await page.locator('.ix-ledger tbody td b').allTextContents(), ['11','11','8']);
-    assert.equal(await page.locator('.ix-flows > div:not(:first-child)').count(), 2);
+    assert.deepEqual(await page.locator('.ix-tally strong').allTextContents(), ['8','11','11']);
+    assert.deepEqual(await page.locator('.ix-balance b').allTextContents(), ['Maya','Alex','Sophia']);
+    assert.equal(await page.locator('.ix-transfer').count(), 2);
+    assert(await page.isHidden('.ix-rule b'));
+    await page.click('.ix-rule summary');
+    assert.match(await page.innerText('.ix-rule b'), /0.25/);
     assert(await fits());
     await openTab('map');
     assert.match(await body(),/3\s+confirmed requests/);
@@ -113,6 +126,12 @@ async function exercise(browser, mobile) {
     assert.deepEqual(await cal(),agreed);
     await approve();
     assert((await cal()).some(x=>x.includes('Sophia12:00')));
+    await inspect();
+    await openTab('trace');
+    await page.click('[data-round="1"]');
+    assert.match(await page.innerText('.ix-slide'), /12:00–13:00/);
+    assert.match(await page.innerText('.ix-options'), /1 feasible start/);
+    await page.click('#closeInspector');
     await ask('Why did you move my booking?');
     assert.match(await page.locator('.msg-agent').last().innerText(),/downtime/i);
     await ask(`The ${device} is down on Tuesday from 10 am to 11 am.`);
@@ -121,6 +140,7 @@ async function exercise(browser, mobile) {
     assert.match(await page.innerText('#clashTabs'),/Needs review/);
     await inspect();
     assert.deepEqual(await page.locator('.ix-track span').allTextContents(), ['CLASH','ESCALATE']);
+    assert.equal(await page.locator('.ix-slide').count(), 0);
     await openTab('map');
     assert.match(await body(), /Review needed/);
     await page.click('#closeInspector');

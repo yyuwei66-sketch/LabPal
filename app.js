@@ -127,9 +127,9 @@
   // Example inputs only. The normal workspace has no predefined members or devices.
   const competition = {
     members: [
-      {name:'Sophia', deadline:'1 pm'},
-      {name:'Alex', deadline:'11 am'},
-      {name:'Maya', deadline:'10 am'}
+      {name:'Sophia', portrait:'demo-sophia.png', deadline:'1 pm'},
+      {name:'Alex', portrait:'demo-alex.png', deadline:'11 am'},
+      {name:'Maya', portrait:'demo-maya.png', deadline:'10 am'}
     ],
     device: 'HPLC'
   };
@@ -1062,6 +1062,7 @@
 
   // A read-only view of this workspace. Protocol events are replayed, never sent here.
   const inspector = $('inspector');
+  inspector.querySelector('.ix-logo').prepend(document.querySelector('.brand > svg').cloneNode(true));
   const inspectTabs = [...inspector.querySelectorAll('[data-inspect]')];
   const hues = ['#72dbb9','#bfa9fb','#ffbc64'];
   function agentMark(i) {
@@ -1073,12 +1074,25 @@
       <rect x="20" y="32" width="50" height="34" rx="16" fill="#fffdf7"/>
       <path d="M34 44v5m22-5v5m-16 4q5 7 10 0" stroke-linecap="round" fill="none"/></svg>`;
   }
+  function ixPerson(directory, id) {
+    const index = directory.findIndex(m => m.id === id);
+    const person = directory[index];
+    return { name:esc(agentLabel(person)), mark:agentMark(index), color:hues[index % hues.length] };
+  }
+
+  function ixCount(n, label) {
+    return `${n} ${label}${n === 1 ? '' : 's'}`;
+  }
+
   function systemMap(state) {
     const {directory, viewer, negotiation:n} = state;
     const pending = viewer.pendingProposal;
     const first = directory.slice(0,3);
-    const team = first.map((m,i) => `<div class="ix-member">${agentMark(i)}<div><b>${esc(agentLabel(m))}</b>
-      <small>${m.taskCount} confirmed${pending && m.id===viewer.profile.id ? ' · draft' : ''}</small></div></div>`).join('');
+    const team = first.map((m,i) => {
+      const draft = pending && m.id === viewer.profile.id;
+      const status = draft && !m.taskCount ? 'Draft' : `${m.taskCount} confirmed${draft ? ' + draft' : ''}`;
+      return `<div class="ix-member" style="--step:${i}">${agentMark(i)}<div><b>${esc(agentLabel(m))}</b><small>${status}</small></div></div>`;
+    }).join('');
     const wire = reverse => `<svg class="ix-wire" aria-hidden="true" viewBox="0 0 100 300" preserveAspectRatio="none">${first.map((m,i)=>{
       const y=150+((i+.5)/first.length-.5)*300;
       const path = reverse ? `M0 ${y} C48 ${y} 52 150 100 150` : `M0 150 C48 150 52 ${y} 100 ${y}`;
@@ -1086,56 +1100,99 @@
       return `<path d="${path}"/><path class="ix-signal" d="${path}" stroke="${hues[i%3]}"/>`;
     }).join('')}</svg>`;
     const blocked=n.remainingClashesCount || n.auditErrors.length || n.missedDeadlines.length || state.publicCalendar.length<state.totalTasksCount;
-    return `<div class="ix-kicker">System map &nbsp; / &nbsp; Current workspace</div>
-      <h2>Who makes the decision?</h2>
+    const wave = Array.from({length:21},(_,i)=>`<i style="height:${10+Math.round(Math.abs(Math.sin(i*.51)*Math.cos(i*.14))*50)}px;animation-delay:${i*43}ms"></i>`).join('');
+    return `<div class="ix-intro"><div><h2>Who makes the decision?</h2>
+      <p>${ixCount(state.totalTasksCount,'confirmed request')}${pending ? ` · ${esc(agentLabel(viewer.profile))}’s draft awaits approval` : ''}</p></div></div>
       <div class="ix-map">
-        <div class="ix-stage"><span>01 &nbsp; Intake</span><div class="ix-wave" aria-hidden="true">${Array.from({length:23},(_,i)=>`<i style="height:${10+Math.round(Math.abs(Math.sin(i*.51)*Math.cos(i*.14))*52)}px;animation-delay:${i*43}ms"></i>`).join('')}</div><b>Voice or text</b><small>Gemini Live for speech<br>Local text parsing</small></div>
-        <div class="ix-gate"><strong>${icon('edit')}</strong><b>Human<br>approval</b></div>
-        ${wire(false)}<div class="ix-team"><span>02 &nbsp; Personal agents</span><div>${team}</div>${directory.length>3?`<small>+ ${directory.length-3} more agents</small>`:''}</div>${wire(true)}
-        <div class="ix-stage"><span>03 &nbsp; Coordinator</span><div class="ix-core">${icon('branches')}</div><b>Rule checks</b><small>Compare offers<br>Audit the plan</small></div><div class="ix-arrow">${icon('arrow')}</div>
-        <div class="ix-stage"><span>04 &nbsp; Outcome</span><div class="ix-core ${blocked?'ix-warn':''}">${icon(blocked?'exchange':'calendar')}</div><b>${blocked?'Review needed':'Team calendar'}</b><small>${n.remainingClashesCount} unresolved<br>${n.auditErrors.length} rule errors</small></div>
-      </div>
-      <div class="ix-band"><div><strong>${state.totalTasksCount}</strong> confirmed request${state.totalTasksCount===1?'':'s'}</div><p>${pending ? `${esc(agentLabel(viewer.profile))}’s draft stays out of this plan until confirmation.` : 'Agents share scheduling constraints, not private chat. The coordinator applies fixed rules.'}</p></div>`;
+        <div class="ix-stage"><div class="ix-wave" aria-hidden="true">${wave}</div><b>Voice or text</b><small>Gemini Live / text</small></div>
+        <div class="ix-gate"><strong>${icon('edit')}</strong><b>Human approval</b></div>
+        ${wire(false)}<div class="ix-team" role="group" aria-label="Personal agents">${team}${directory.length>3?`<small>+ ${directory.length-3} more agents</small>`:''}</div>${wire(true)}
+        <div class="ix-stage"><div class="ix-core">${icon('branches')}</div><b>Coordinator</b><small>Checks constraints</small></div><div class="ix-arrow">${icon('arrow')}</div>
+        <div class="ix-stage"><div class="ix-core${blocked?' ix-warn':''}">${icon(blocked?'exchange':'calendar')}</div><b>${blocked?'Review needed':'Team calendar'}</b><small>${blocked ? `${n.remainingClashesCount} unresolved · ${ixCount(n.auditErrors.length,'rule error')}` : ixCount(state.publicCalendar.length,'booking')}</small></div>
+      </div>`;
   }
 
-  function decisionTrace(state) {
-    const n = state.negotiation;
+  // Use the recorded before/after pair, not the final calendar of a later round.
+  function roundTimeline(sc, directory) {
+    const times = sc.contenders.flatMap(c => [c.beforeStart,c.afterStart ?? c.beforeStart]);
+    const first = Math.min(...times);
+    const end = Math.max(...sc.contenders.map(c=>Math.max(c.beforeStart,c.afterStart ?? c.beforeStart)+c.duration));
+    const sameDay = Math.floor(first/E.perDay)===Math.floor((end-1)/E.perDay);
+    const width = end-first;
+    const span = sameDay && width<=10 && sc.contenders.every(c=>c.duration/width>=.2);
+    const pos = s => (s-first)*100/width;
+    const ticks = [...new Set([...times,...sc.contenders.map(c=>(c.afterStart ?? c.beforeStart)+c.duration),end])].sort((x,y)=>x-y);
+    const time = s => E.at(s-Math.floor(first/E.perDay)*E.perDay);
+    const names = sc.contenders.map(c=>ixPerson(directory,c.agent));
+    const lanes = sc.contenders.map((c,i)=>{
+      const {mark,name,color}=names[i];
+      const to=c.afterStart ?? c.beforeStart;
+      const moved=to!==c.beforeStart;
+      const label = `<div class="ix-who">${mark}<b>${name}</b></div>`;
+      if (!span) return `${label}<div class="ix-fallback">${esc(A.formatSlot(c.beforeStart,c.duration))}${moved?` → ${esc(A.formatSlot(to,c.duration))}`:''}</div>`;
+      const range = `${time(to)}–${time(to+c.duration)}`;
+      return `${label}<div class="ix-lane" style="--paint:${color};--start:${pos(c.beforeStart)}%;--finish:${pos(to)}%;--length:${c.duration*100/width}%">
+        ${moved?'<div class="ix-ghost" aria-hidden="true"></div>':''}<div class="ix-slot${moved?' ix-slide':''}"><span>${range}</span></div></div>`;
+    }).join('');
+    const axis = span?`<div class="ix-date">${esc(A.DAY_NAMES[Math.floor(first/E.perDay)])}</div><div class="ix-ruler">${ticks.map(x=>`<span style="left:${pos(x)}%">${time(x)}</span>`).join('')}</div>`:'';
+    return `<div class="ix-chart${span?'':' ix-long'}">${axis}${lanes}</div>`;
+  }
+
+  function decisionTrace({negotiation:n,directory}) {
     const scenes = n.clashScenes || [];
     const sc = scenes[selectedClashIdx];
-    const name = id => esc(agentLabel(state.directory.find(m=>m.id===id)));
-    const count = (value,word) => `${value} ${word}${value===1?'':'s'}`;
-    const summary = `<div class="ix-kicker">Decision trace &nbsp; / &nbsp; Latest computation</div><h2>${count(n.initialClashesCount,'initial conflict')} <em>→</em> ${count(n.roundsUsed,'round')} <em>→</em> ${n.remainingClashesCount} unresolved</h2>`;
-    if (!sc) return summary+'<p class="ix-empty">No conflicting claims to inspect. Only confirmed requests enter negotiation.</p>';
-    const choices = scenes.map((item,i)=>`<button data-round="${i}" aria-pressed="${i===selectedClashIdx}">${item.round ? `Round ${item.round}`:'Round limit'} &nbsp; ${item.contenders.map(c=>name(c.agent)).join(' ↔ ')}${item.status==='unresolved'?' · Review':''}</button>`).join('');
+    if (!sc) return '<div class="ix-intro"><h2>No conflicts to review</h2></div>';
+    const name = id => esc(agentLabel(directory.find(m=>m.id===id)));
+    const choices = scenes.map((item,i)=>`<button data-round="${i}" aria-pressed="${i===selectedClashIdx}">${item.round ? `Round ${item.round}`:'Round limit'}${item.status==='unresolved'?' · Review':''}</button>`).join('');
     const events = n.rawLog.filter(m=>m.body.clash===sc.id);
-    const track = events.map((e,i)=>`<span style="--step:${i}">${esc(e.type)}</span>`).join('<i>→</i>');
-    const head = `${summary}<div class="ix-choices">${choices}</div><div class="ix-track">${track||'Round limit · no exchange recorded'}</div>`;
-    if (sc.status==='unresolved') return head+`<div class="ix-blocked"><strong>${esc(sc.device)} · ${esc(sc.overlapWindow)}</strong><p>${sc.reasonCode==='ESCALATED'?'Neither agent found a feasible move. A person must revise a constraint or find another device.':'The six-round limit was reached before this pair could negotiate.'}</p></div>`;
+    const track = events.map((e,i)=>`<span style="--step:${i}">${esc(e.type)}</span>`).join('<i aria-hidden="true"></i>');
     const offer = events.find(e=>e.type==='OFFER');
-    const commit = events.find(e=>e.type==='COMMIT');
-    if (!offer || !commit) return head+'<p class="ix-empty">No complete exchange recorded.</p>';
-    const slot = offer.body.alternative;
-    const options = (sc.alternativesRejected||[]).map(o=>`<li><b>${esc(o.slotLabel)}</b><small>${esc(o.reason)}</small></li>`).join('');
-    return head+`<div class="ix-split"><div><div class="ix-kicker">${esc(sc.device)} · ${esc(sc.overlapWindow)}</div>
-        <h3>${name(sc.winner)} keeps the slot.</h3><p>${esc(sc.whySummary)}</p>
-        <p>${name(sc.yielder)}’s agent found <b>${sc.moveStats.feasible} feasible start${sc.moveStats.feasible===1?'':'s'}</b>. The protocol selects the lowest-cost plan. Ties favor fewer changes, then earlier starts.</p></div>
-        <ol class="ix-options"><li><b>${esc(A.formatSlot(slot.start,slot.end-slot.start))}</b><small>Selected for ${name(sc.yielder)} · ${commit.body.movedTasks.length} booking${commit.body.movedTasks.length===1?'':'s'} moved</small></li>${options}</ol></div>
-      <div class="ix-note">Each move triggers a fresh conflict check. One move can clear several overlapping pairs.</div>`;
+    const committed = sc.status==='committed' && offer && events.some(e=>e.type==='COMMIT');
+    const slot = offer?.body.alternative;
+    const title = committed ? `${name(sc.yielder)} moves to ${E.at(slot.start%E.perDay)}` : 'This overlap needs review';
+    let why = sc.reasonCode==='ROUND_LIMIT' ? 'Round limit reached.' : 'Both requests need the same slot.';
+    if (committed) why = sc.reasonCode==='ONLY_FEASIBLE' ? `${name(sc.winner)} has one feasible slot.` : esc(sc.whySummary);
+    const heading = `<div class="ix-intro"><div><h2>${title}</h2><p>${esc(sc.device)} · ${why}</p></div><div class="ix-choices">${choices}</div></div>`;
+    const flow = `<div class="ix-track" aria-label="Protocol events">${track || 'Round limit'}</div>`;
+    if (!committed) return heading + flow + roundTimeline(sc,directory);
+    const sameDay = label => label.startsWith(A.DAY_NAMES[Math.floor(slot.start/E.perDay)]+' · ');
+    const options = (sc.alternativesRejected||[]).map(o=>{
+      const label = sameDay(o.slotLabel) ? o.slotLabel.split(' · ')[1].split('–')[0] : o.slotLabel;
+      return `<span title="${esc(o.reason)}">${esc(label)}</span>`;
+    }).join('');
+    return heading + flow + roundTimeline(sc,directory) + `<div class="ix-options"><b>${ixCount(sc.moveStats.feasible,'feasible start')}</b>
+      <strong>${E.at(slot.start%E.perDay)} · Lowest cost</strong>${options}</div>`;
   }
 
   function creditLedger({negotiation:n,directory}) {
-    const rows=directory.map((m,i)=>{
-      const delta=n.creditDelta[m.id]||0, end=n.finalCredits[m.id];
-      return `<tr><th scope="row">${agentMark(i)}${esc(agentLabel(m))}</th><td>${end-delta}</td><td>${delta>0?'+':''}${delta}</td><td><b>${end}</b></td></tr>`;
+    const transfers = n.rawLog.filter(e=>e.type==='COMMIT' && e.body.deltaCredits>0);
+    const groups = new Map();
+    for (const event of transfers) {
+      const from = event.body.winner;
+      if (!groups.has(from)) groups.set(from,[]);
+      groups.get(from).push(event);
+    }
+    const balance = id => {
+      const {name,mark}=ixPerson(directory,id);
+      const delta=n.creditDelta[id]||0, total=n.finalCredits[id];
+      return `<div class="ix-balance">${mark}<div><b>${name}</b><div class="ix-tally"><span>${total-delta}</span> ${icon('arrow')} <strong>${total}</strong></div></div></div>`;
+    };
+    const flows = [...groups].map(([from,list])=>{
+      const branches=list.map(({body,round},i)=>{
+        const y=(i+.5)*100/list.length;
+        const path=`M0 50 C36 50 34 ${y} 72 ${y} H100`;
+        return `<div class="ix-payment" style="--step:${i};--receiver:${ixPerson(directory,body.yielder).color}">
+          <svg class="ix-branch" aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${path}"/><path class="ix-pulse" d="${path}"/></svg>
+          <div class="ix-transfer"><span>Round ${round}</span>${ixCount(body.deltaCredits,'credit')}${icon('arrow')}</div>
+          ${balance(body.yielder)}</div>`;
+      }).join('');
+      return `<div class="ix-flow">${balance(from)}<div class="ix-payments">${branches}</div></div>`;
     }).join('');
-    const onlyFeasible = n.clashScenes.filter(sc=>sc.reasonCode==='ONLY_FEASIBLE').length;
-    const transfers=n.rawLog.filter(e=>e.type==='COMMIT' && e.body.deltaCredits>0);
-    const name=id=>esc(agentLabel(directory.find(m=>m.id===id)));
-    return `<div class="ix-kicker">Credit ledger &nbsp; / &nbsp; Current plan only</div><h2>Who gave up a slot?</h2>
-      <div class="ix-split ix-ledger"><table><thead><tr><th>Agent</th><th>Base</th><th>Change</th><th>Final</th></tr></thead><tbody>${rows}</tbody></table>
-      <div class="ix-flows"><div class="ix-kicker">Committed transfers</div>${transfers.map(({round,body:b})=>`<div><small>R${round}</small> ${name(b.winner)} <em>→</em> ${name(b.yielder)} <b>${b.deltaCredits} credit${b.deltaCredits===1?'':'s'}</b></div>`).join('')||'<p>No credits were transferred.</p>'}</div></div>
-      <div class="ix-formula"><b>Priority score = extra scheduling cost + 0.25 × (credits − 10)</b><p>Used only if both can move and deadline priority ties. Replanning starts from base credits.</p>
-      ${onlyFeasible ? `<small>${onlyFeasible} ${onlyFeasible===1?'move was':'moves were'} decided by feasibility alone, not by score.</small>` : ''}</div>`;
+    const rule = `<details class="ix-rule"><summary>Scoring rule</summary>
+      <b>Priority = added cost + 0.25 × (credits − 10)</b>
+      <p>When both agents can move and deadline priority ties, credits influence the decision. Each plan starts from base credits.</p></details>`;
+    return `<div class="ix-intro"><div><h2>Fairness credits</h2><p>${ixCount(transfers.length,'transfer')} in this plan</p></div></div>
+      <div class="ix-ledger">${flows || '<p>Balances unchanged.</p>'}</div>${rule}`;
   }
 
   function inspect(key) {
@@ -1147,7 +1204,9 @@
     $('inspectorNext').hidden = key==='credits';
     $('inspectorNext').textContent = key==='map' ? 'Trace decisions →' : 'See credit ledger →';
     $('inspectorNext').dataset.next = key==='map' ? 'trace' : 'credits';
-    $('inspectSummary').textContent = `${appState.totalTasksCount} requests · ${n.remainingClashesCount} unresolved`;
+    $('inspectSummary').textContent = key==='trace'
+      ? `${ixCount(n.initialClashesCount,'initial conflict')} · ${ixCount(n.roundsUsed,'round')} · ${n.remainingClashesCount} unresolved`
+      : `${appState.devices.join(' · ')} · ${ixCount(appState.directory.length,'agent')}`;
   }
   $('openInspector').onclick = () => {
     if (!appState || busy || !demoStore) return;
@@ -1186,8 +1245,11 @@
       $('recoveryAlert').hidden = true;
       demoStore = next.store;
       demoStore.openingDraft = next.state.viewer.pendingProposal.id;
-      $('demoCast').innerHTML = competition.members.map(({name,deadline}) =>
-        `<span>${esc(name)} <b>by ${esc(deadline.toUpperCase())}</b></span>`).join('');
+      $('demoCast').innerHTML = competition.members.map(({name,deadline,portrait}) => `
+        <div class="demo-person">
+          <img src="${esc(portrait)}" width="63" height="65" alt="">
+          <div><strong>${esc(name)}</strong> <span>by <b>${esc(deadline.toUpperCase())}</b></span></div>
+        </div>`).join('');
       return next.state;
     }, true);
   }

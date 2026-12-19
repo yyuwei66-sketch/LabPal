@@ -70,8 +70,8 @@
           <button id="agendaBtn" data-icon="agenda" aria-haspopup="dialog"><span id="agendaOwner"></span></button>
         </div>
         <section id="demoBrief" hidden aria-labelledby="demoQuestion">
-          <h2 id="demoQuestion">Who gets 9 AM?</h2>
-          <p>One shared instrument. Three one-hour runs. No starts before 9 AM.</p>
+          <h2 id="demoQuestion">Who gets <span>9 AM<svg viewBox="0 0 110 10" fill="none" aria-hidden="true"><path d="M2 7Q51 -1 107 4Q63 3 34 9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>?</h2>
+          <p>One instrument. One hour each. Earliest start: 9 AM.</p>
           <div id="demoCast"></div>
         </section>
         <div id="teamUpdate" hidden></div>
@@ -204,7 +204,7 @@
     </div>
     <div id="inspectorBody" tabindex="0" aria-live="polite"></div>
     <div class="ix-bottom">
-      <span id="inspectSummary"></span>
+      <span id="inspectSummary" aria-live="polite"></span>
       <button id="backToLab">Back to lab</button>
       <button id="inspectorNext"></button>
     </div>
