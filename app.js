@@ -884,6 +884,7 @@
       $(id).disabled = value;
     }
     document.querySelectorAll('[data-action],[data-times]').forEach(btn => { btn.disabled = value; });
+    $('openInspector').disabled = value;
     $('startCall').disabled = value;
     for (const id of ['launchDemo','resetDemo','exitDemo','clearDemoChat']) $(id).disabled = value || !appState;
     $('geminiCall').disabled = value;
@@ -1058,6 +1059,119 @@
       renderChatFeed();
     } finally { setBusy(false); }
   }
+
+  // A read-only view of this workspace. Protocol events are replayed, never sent here.
+  const inspector = $('inspector');
+  const inspectTabs = [...inspector.querySelectorAll('[data-inspect]')];
+  const hues = ['#72dbb9','#bfa9fb','#ffbc64'];
+  function agentMark(i) {
+    const face = ['<circle cx="45" cy="50" r="36"/>',
+      '<rect x="10" y="15" width="70" height="68" rx="19"/>',
+      '<path d="M33 14Q45 1 57 14Q75 10 77 29Q94 40 81 56Q85 75 66 76Q55 92 42 81Q26 90 19 74Q1 70 9 53Q-1 36 15 29Q16 10 33 14Z"/>'][i%3];
+    return `<svg class="ix-bot" aria-hidden="true" viewBox="0 0 90 90" stroke="#132f2c" stroke-width="3.4" fill="${hues[i%3]}">
+      ${i%3===2?'':`<path d="M45 18V7"/><circle cx="45" cy="6" r="4"/>`}${face}
+      <rect x="20" y="32" width="50" height="34" rx="16" fill="#fffdf7"/>
+      <path d="M34 44v5m22-5v5m-16 4q5 7 10 0" stroke-linecap="round" fill="none"/></svg>`;
+  }
+  function systemMap(state) {
+    const {directory, viewer, negotiation:n} = state;
+    const pending = viewer.pendingProposal;
+    const first = directory.slice(0,3);
+    const team = first.map((m,i) => `<div class="ix-member">${agentMark(i)}<div><b>${esc(agentLabel(m))}</b>
+      <small>${m.taskCount} confirmed${pending && m.id===viewer.profile.id ? ' · draft' : ''}</small></div></div>`).join('');
+    const wire = reverse => `<svg class="ix-wire" aria-hidden="true" viewBox="0 0 100 300" preserveAspectRatio="none">${first.map((m,i)=>{
+      const y=150+((i+.5)/first.length-.5)*300;
+      const path = reverse ? `M0 ${y} C48 ${y} 52 150 100 150` : `M0 150 C48 150 52 ${y} 100 ${y}`;
+      if (reverse && !m.taskCount) return `<path class="ix-held" d="${path}"/>`;
+      return `<path d="${path}"/><path class="ix-signal" d="${path}" stroke="${hues[i%3]}"/>`;
+    }).join('')}</svg>`;
+    const blocked=n.remainingClashesCount || n.auditErrors.length || n.missedDeadlines.length || state.publicCalendar.length<state.totalTasksCount;
+    return `<div class="ix-kicker">System map &nbsp; / &nbsp; Current workspace</div>
+      <h2>Who makes the decision?</h2>
+      <div class="ix-map">
+        <div class="ix-stage"><span>01 &nbsp; Intake</span><div class="ix-wave" aria-hidden="true">${Array.from({length:23},(_,i)=>`<i style="height:${10+Math.round(Math.abs(Math.sin(i*.51)*Math.cos(i*.14))*52)}px;animation-delay:${i*43}ms"></i>`).join('')}</div><b>Voice or text</b><small>Gemini Live for speech<br>Local text parsing</small></div>
+        <div class="ix-gate"><strong>${icon('edit')}</strong><b>Human<br>approval</b></div>
+        ${wire(false)}<div class="ix-team"><span>02 &nbsp; Personal agents</span><div>${team}</div>${directory.length>3?`<small>+ ${directory.length-3} more agents</small>`:''}</div>${wire(true)}
+        <div class="ix-stage"><span>03 &nbsp; Coordinator</span><div class="ix-core">${icon('branches')}</div><b>Rule checks</b><small>Compare offers<br>Audit the plan</small></div><div class="ix-arrow">${icon('arrow')}</div>
+        <div class="ix-stage"><span>04 &nbsp; Outcome</span><div class="ix-core ${blocked?'ix-warn':''}">${icon(blocked?'exchange':'calendar')}</div><b>${blocked?'Review needed':'Team calendar'}</b><small>${n.remainingClashesCount} unresolved<br>${n.auditErrors.length} rule errors</small></div>
+      </div>
+      <div class="ix-band"><div><strong>${state.totalTasksCount}</strong> confirmed request${state.totalTasksCount===1?'':'s'}</div><p>${pending ? `${esc(agentLabel(viewer.profile))}’s draft stays out of this plan until confirmation.` : 'Agents share scheduling constraints, not private chat. The coordinator applies fixed rules.'}</p></div>`;
+  }
+
+  function decisionTrace(state) {
+    const n = state.negotiation;
+    const scenes = n.clashScenes || [];
+    const sc = scenes[selectedClashIdx];
+    const name = id => esc(agentLabel(state.directory.find(m=>m.id===id)));
+    const count = (value,word) => `${value} ${word}${value===1?'':'s'}`;
+    const summary = `<div class="ix-kicker">Decision trace &nbsp; / &nbsp; Latest computation</div><h2>${count(n.initialClashesCount,'initial conflict')} <em>→</em> ${count(n.roundsUsed,'round')} <em>→</em> ${n.remainingClashesCount} unresolved</h2>`;
+    if (!sc) return summary+'<p class="ix-empty">No conflicting claims to inspect. Only confirmed requests enter negotiation.</p>';
+    const choices = scenes.map((item,i)=>`<button data-round="${i}" aria-pressed="${i===selectedClashIdx}">${item.round ? `Round ${item.round}`:'Round limit'} &nbsp; ${item.contenders.map(c=>name(c.agent)).join(' ↔ ')}${item.status==='unresolved'?' · Review':''}</button>`).join('');
+    const events = n.rawLog.filter(m=>m.body.clash===sc.id);
+    const track = events.map((e,i)=>`<span style="--step:${i}">${esc(e.type)}</span>`).join('<i>→</i>');
+    const head = `${summary}<div class="ix-choices">${choices}</div><div class="ix-track">${track||'Round limit · no exchange recorded'}</div>`;
+    if (sc.status==='unresolved') return head+`<div class="ix-blocked"><strong>${esc(sc.device)} · ${esc(sc.overlapWindow)}</strong><p>${sc.reasonCode==='ESCALATED'?'Neither agent found a feasible move. A person must revise a constraint or find another device.':'The six-round limit was reached before this pair could negotiate.'}</p></div>`;
+    const offer = events.find(e=>e.type==='OFFER');
+    const commit = events.find(e=>e.type==='COMMIT');
+    if (!offer || !commit) return head+'<p class="ix-empty">No complete exchange recorded.</p>';
+    const slot = offer.body.alternative;
+    const options = (sc.alternativesRejected||[]).map(o=>`<li><b>${esc(o.slotLabel)}</b><small>${esc(o.reason)}</small></li>`).join('');
+    return head+`<div class="ix-split"><div><div class="ix-kicker">${esc(sc.device)} · ${esc(sc.overlapWindow)}</div>
+        <h3>${name(sc.winner)} keeps the slot.</h3><p>${esc(sc.whySummary)}</p>
+        <p>${name(sc.yielder)}’s agent found <b>${sc.moveStats.feasible} feasible start${sc.moveStats.feasible===1?'':'s'}</b>. The protocol selects the lowest-cost plan. Ties favor fewer changes, then earlier starts.</p></div>
+        <ol class="ix-options"><li><b>${esc(A.formatSlot(slot.start,slot.end-slot.start))}</b><small>Selected for ${name(sc.yielder)} · ${commit.body.movedTasks.length} booking${commit.body.movedTasks.length===1?'':'s'} moved</small></li>${options}</ol></div>
+      <div class="ix-note">Each move triggers a fresh conflict check. One move can clear several overlapping pairs.</div>`;
+  }
+
+  function creditLedger({negotiation:n,directory}) {
+    const rows=directory.map((m,i)=>{
+      const delta=n.creditDelta[m.id]||0, end=n.finalCredits[m.id];
+      return `<tr><th scope="row">${agentMark(i)}${esc(agentLabel(m))}</th><td>${end-delta}</td><td>${delta>0?'+':''}${delta}</td><td><b>${end}</b></td></tr>`;
+    }).join('');
+    const onlyFeasible = n.clashScenes.filter(sc=>sc.reasonCode==='ONLY_FEASIBLE').length;
+    const transfers=n.rawLog.filter(e=>e.type==='COMMIT' && e.body.deltaCredits>0);
+    const name=id=>esc(agentLabel(directory.find(m=>m.id===id)));
+    return `<div class="ix-kicker">Credit ledger &nbsp; / &nbsp; Current plan only</div><h2>Who gave up a slot?</h2>
+      <div class="ix-split ix-ledger"><table><thead><tr><th>Agent</th><th>Base</th><th>Change</th><th>Final</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="ix-flows"><div class="ix-kicker">Committed transfers</div>${transfers.map(({round,body:b})=>`<div><small>R${round}</small> ${name(b.winner)} <em>→</em> ${name(b.yielder)} <b>${b.deltaCredits} credit${b.deltaCredits===1?'':'s'}</b></div>`).join('')||'<p>No credits were transferred.</p>'}</div></div>
+      <div class="ix-formula"><b>Priority score = extra scheduling cost + 0.25 × (credits − 10)</b><p>Used only if both can move and deadline priority ties. Replanning starts from base credits.</p>
+      ${onlyFeasible ? `<small>${onlyFeasible} ${onlyFeasible===1?'move was':'moves were'} decided by feasibility alone, not by score.</small>` : ''}</div>`;
+  }
+
+  function inspect(key) {
+    const n = appState.negotiation;
+    const content = {map:systemMap, trace:decisionTrace, credits:creditLedger};
+    for (const tab of inspectTabs) tab.setAttribute('aria-pressed',String(key===tab.dataset.inspect));
+    $('inspectorBody').innerHTML = content[key](appState);
+    $('inspectorBody').scrollTop=0;
+    $('inspectorNext').hidden = key==='credits';
+    $('inspectorNext').textContent = key==='map' ? 'Trace decisions →' : 'See credit ledger →';
+    $('inspectorNext').dataset.next = key==='map' ? 'trace' : 'credits';
+    $('inspectSummary').textContent = `${appState.totalTasksCount} requests · ${n.remainingClashesCount} unresolved`;
+  }
+  $('openInspector').onclick = () => {
+    if (!appState || busy || !demoStore) return;
+    exitVoice();
+    const n = appState.negotiation;
+    if (n.remainingClashesCount && n.clashScenes[selectedClashIdx]?.status!=='unresolved') {
+      selectedClashIdx = Math.max(0,n.clashScenes.findIndex(c=>c.status==='unresolved'));
+      renderNegotiationView(n);
+    }
+    inspect($('view-negotiation').hidden ? 'map' : 'trace');
+    inspector.showModal();
+  };
+  for (const tab of inspectTabs) tab.onclick=()=>inspect(tab.dataset.inspect);
+  $('inspectorNext').onclick=()=>inspect($('inspectorNext').dataset.next);
+  $('inspectorBody').onclick=e=>{
+    const btn=e.target.closest('[data-round]');
+    if (!btn) return;
+    selectedClashIdx=Number(btn.dataset.round);
+    renderNegotiationView(appState.negotiation);
+    inspect('trace');
+    $('inspectorBody').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+  };
+  $('closeInspector').onclick=$('backToLab').onclick=()=>inspector.close();
+  inspector.onclose=()=>{ if (!inspector.open) $('inspectorBody').replaceChildren(); };
 
   function startDemo() {
     if (!appState || busy) return;
@@ -1263,6 +1377,7 @@
     $('launchDemo').hidden = !!demoStore;
     $('launchDemo').disabled = busy;
     $('demoControls').hidden = !demoStore;
+    $('openInspector').hidden = !demoStore;
     $('demoBrief').hidden = !demoStore || viewer.pendingProposal?.id !== demoStore.openingDraft;
     $('resetWorkspaceBtn').hidden = !!demoStore;
     if (demoStore) {

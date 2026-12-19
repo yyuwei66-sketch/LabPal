@@ -43,6 +43,7 @@
       <button id="expand" data-icon="panel" aria-label="Open sidebar" title="Open sidebar"></button>
       <span id="teamName" data-icon="team"><span id="workspaceLabel">Team workspace</span></span>
       <span id="accessStatus">Local scheduling</span><span id="scheduleWarning" role="status" hidden></span>
+      <button id="openInspector" data-icon="branches" aria-haspopup="dialog" hidden>How it works</button>
       <button id="newMember" data-icon="plus">Add member</button>
     </header>
     <div id="connectionNotice" role="alert" hidden>Working offline. Server bookings and Gemini are unavailable. <button type="button" class="btn-ghost" id="retryConnection">Reconnect</button></div>
@@ -190,6 +191,23 @@
     <div id="drawerBody"></div>
     <p class="tl-desc" id="recoveryNote"></p>
     <button id="resetWorkspaceBtn" class="btn-ghost">Reset workspace</button>
+  </dialog>
+  <dialog id="inspector" aria-label="How LabPal works">
+    <div class="ix-top">
+      <strong class="ix-logo">LabPal</strong>
+      <div class="ix-tabs" role="group" aria-label="Inspect current plan">
+        <button data-inspect="map">System map</button>
+        <button data-inspect="trace">Decision trace</button>
+        <button data-inspect="credits">Credit ledger</button>
+      </div>
+      <button id="closeInspector" data-icon="close" aria-label="Close inspector"></button>
+    </div>
+    <div id="inspectorBody" tabindex="0" aria-live="polite"></div>
+    <div class="ix-bottom">
+      <span id="inspectSummary"></span>
+      <button id="backToLab">Back to lab</button>
+      <button id="inspectorNext"></button>
+    </div>
   </dialog>
   <dialog class="glass-modal" id="liveDialog" aria-labelledby="liveTitle">
     <form id="liveForm" autocomplete="off">
