@@ -388,7 +388,8 @@ dialog select,dialog input:not([type=radio]),dialog textarea {display:block;widt
 #demoControls>div {display:flex;gap:4px}
 #demoControls button {font-size:13px;padding:7px 8px;white-space:nowrap}
 #resetDemo {background:light-dark(#d9f1e9,#1d433b);color:light-dark(#114f42,#aff6df)}
-#clearDemoChat {color:var(--sub);margin-top:3px}
+#clearDemoChat,#demoMaintenance {color:var(--sub);margin-top:3px;display:flex;width:100%;justify-content:flex-start}
+#demoMaintenance {color:var(--text)}
 #demoControls:not([hidden]) + .members {margin-top:14px}
 #demoBrief {margin:3px 0 7px;padding:7px 2px 19px;border-bottom:1px solid var(--line);flex:none;font-size:16px;line-height:1.35}
 #demoQuestion {font:700 29px/1.16 Georgia,serif;letter-spacing:-.045em;color:light-dark(#201f1c,#efefec)}

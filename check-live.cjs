@@ -81,5 +81,23 @@ const audio=()=>receive({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:
   assert.equal(sent.length,count);assert.equal(heard.length,2);
   assert.ok(trackStopped && !live.active);assert.equal(timers.size,0);
   assert.deepEqual(errors,[]);
-  console.log('PASS: Live pause, manual send, deduplication, interruption, late tool and cleanup');
+  // Drive the call controller through the actual scheduling interpreter, not a canned answer.
+  const {createWorkspaceState}=require('./server.cjs');
+  const {reconcileLive}=require('./agents.js');
+  const team=createWorkspaceState();team.registerDiscovered(['HPLC']);
+  const member=team.getAgent('agent_1');
+  const replay=api.create({token:async()=>'mock',render(){},context:()=>({}),audible:()=>false,
+    error:m=>errors.push(m),reconcile:(text,intent)=>reconcileLive(text,intent,['HPLC']),
+    consult:async text=>(await member.consult(text,{},['HPLC'],()=>assert.fail('Unexpected booking fallback'))).consultation.reply});
+  await replay.start();socket.onopen();receive({setupComplete:{}});
+  speak('The HPLC is done.');speak('From Tuesday 11:00 a.m. to 12:00 p.m.');tool('out-1');
+  replay.sendTurn();await tick(0);
+  assert.equal(member.pendingProposal,null);
+  assert.match(sent.at(-1).toolResponse.functionResponses[0].response.result,/unavailable.*11:00.*12:00/);
+  speak('It cannot be used.');tool('out-2');replay.sendTurn();await tick(0);
+  assert.equal(member.pendingProposal.items[0].kind,'outage');
+  assert.equal(member.profile.tasks.length,0);
+  assert.match(sent.at(-1).toolResponse.functionResponses[0].response.result,/mark HPLC unavailable/);
+  replay.close();assert.deepEqual(errors,[]);
+  console.log('PASS: Live pause, manual send, deduplication, interruption, late tool, downtime correction and cleanup');
 })().catch(error=>{console.error(error);process.exitCode=1;});

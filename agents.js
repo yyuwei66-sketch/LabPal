@@ -1359,29 +1359,52 @@ const LabAgents = (() => {
   function outageRequest(text, catalog, previous) {
     // Only a short date/time answer continues an outage. New requests must
     // never inherit a previous instruction to block shared equipment.
-    const follow = previous && /^(?:(?:monday|tuesday|wednesday|thursday|friday|this|next|week|on|from|to|until|at|morning|afternoon|all day|am|pm)|[\d:.,!\s–-])+$/i.test(text);
-    if (!follow && !intake.outageMention(text)) return null;
     const ask = (readback,details) => ({intent:'ask',source:'local',items:[],readback,details});
-    if (/^(?:is|was|will|what|why|when|how|which|show|check|are|has)\b|\b(?:not|never|no longer|don['’]t|isn['’]t|cancel|remove|avoid|if|unless|book|reserve|use)\b|\?$/i.test(text))
+    const answer = text.replace(/[.! ]+$/,'').trim().replace(/^(?:yes|actually|sorry|I meant|I mean)[,.! ]+/i,'');
+    const timing = /^(?:(?:monday|tuesday|wednesday|thursday|friday|this|next|week|on|from|to|until|at|morning|afternoon|all day|am|pm|for|hours?|hrs?)|[\d:.,!\s–-])+$/i.test(text);
+    const corrected = previous?.ambiguous && /^(?:yes|maintenance|downtime|down|(?:it |the (?:machine|instrument) )?(?:(?:is |will be )?(?:down|offline|unavailable|under maintenance|out of (?:service|order)|not working)|(?:cannot|can not|can['’]t) be used))$/i.test(answer);
+    if (previous?.ambiguous && /^(?:no|never mind|nevermind|cancel|finished|it is done|it['’]s done|the run is done)$/i.test(answer))
+      return ask('Understood. The team calendar is unchanged.');
+    const follow = previous && (timing || corrected);
+    if (!follow && !intake.outageMention(text)) return null;
+    // Normalize only explicit descriptions of unavailability, preserving all
+    // other negatives, personal statements and questions for the guard below.
+    const unavailable = intake.unusable.test(text);
+    const status = text.replace(intake.unusable,'down');
+    if (intake.workingStatus.test(text)) return ask('The schedule is unchanged. Are you asking about availability or reporting downtime?');
+    if (/^(?:is|was|will|what|why|when|how|which|show|check|are|has|can|could|would|should|did|does)\b|\b(?:not|never|no longer|don['’]t|isn['’]t|cancel|remove|avoid|if|unless|book|reserve|use|might|maybe|possibly)\b|\?/i.test(status)
+        || (unavailable && /\b(?:I|we|he|she|they|my|our|samples?|experiment|results?|file|data)\b/i.test(text)))
       return ask('I left the team calendar unchanged. You can check equipment availability for a specific day and time.');
     const known = intake.namedDevices(text,catalog);
-    const dates = intake.windows(text.replace(/\bunavailable\b/gi,'down'));
+    const dates = intake.windows(status.replace(/\bunavailable\b/gi,'down'));
     const device = follow ? previous.device : catalog.length ? known[0] : extractOpenDevice(text,catalog);
     if (!device || known.length>1 || (catalog.length && !catalog.includes(device)))
       return ask('Which instrument needs maintenance? Please give its exact name, weekday and time range.');
+    // A completion statement is not a request to reserve the device.
+    const done = intake.doneStatus.test(text);
+    if (done && !unavailable && /\b(?:maintenance|repair|service) (?:is|was) done\b/i.test(text))
+      return ask('The schedule is unchanged. Do you want to report downtime?');
+    const ambiguous = follow ? previous.ambiguous && !corrected : done && !unavailable && !intake.outageMention(text.replace(intake.doneStatus,''));
+    if (ambiguous && !follow && /\b(?:run|experiment|session|samples?|analysis|task|job|by|finished)\b/i.test(text))
+      return ask('I left the calendar unchanged. Are you reporting equipment downtime?');
     const day = dates.length===1 && !dates[0].excluded ? dates[0].day :
       !dates.length && follow ? previous.day : undefined;
     const range = detectHours(text);
-    if (range.clarify) return ask(range.clarify,{device,day});
+    if (range.clarify) return ask(range.clarify,{device,day,ambiguous});
     if (dates.length>1 || dates.some(d=>d.excluded) || /\b(?:or|except|and)\b/i.test(text))
-      return ask('Please give one weekday and one time range for '+device+'.',{device});
+      return ask('Please give one weekday and one time range for '+device+'.',{device,ambiguous});
     let {from,to} = follow && !range.from ? previous : range;
     const duration = text.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b/i);
     if (from && duration) {
       const end = parseHalfHour(from) + 2 * Number(duration[1]);
       if (!Number.isInteger(end) || end>E.perDay || end<=parseHalfHour(from) || (to && end!==parseHalfHour(to)))
-        return ask('Please check the duration and give a single time range between 08:00 and 18:00.',{device,day});
+        return ask('Please check the duration and give a single time range between 08:00 and 18:00.',{device,day,ambiguous});
       to = E.at(end);
+    }
+    if (ambiguous) {
+      const when = day!=null && from && to ? ` on ${DAY_NAMES[day]} from ${from} to ${to}` : '';
+      return ask(`Did you mean ${device} is unavailable${when}? Say “maintenance” for downtime, or “no” to stop.`,
+        {device,day,from,to,ambiguous:true});
     }
     if (day==null || !from || !to) {
       const missing = day==null ? (from && to ? 'weekday' : 'weekday and time range') : 'time range';

@@ -131,7 +131,8 @@
       {name:'Alex', portrait:'demo-alex.png', deadline:'11 am'},
       {name:'Maya', portrait:'demo-maya.png', deadline:'10 am'}
     ],
-    device: 'HPLC'
+    device: 'HPLC',
+    maintenance: {day:1, from:11, to:12}
   };
 
   // Demo workspaces have their own agents and no browser persistence.
@@ -886,7 +887,7 @@
     document.querySelectorAll('[data-action],[data-times]').forEach(btn => { btn.disabled = value; });
     $('openInspector').disabled = value;
     $('startCall').disabled = value;
-    for (const id of ['launchDemo','resetDemo','exitDemo','clearDemoChat']) $(id).disabled = value || !appState;
+    for (const id of ['launchDemo','resetDemo','exitDemo','clearDemoChat','demoMaintenance']) $(id).disabled = value || !appState;
     $('geminiCall').disabled = value;
     voice.render();
   }
@@ -1270,6 +1271,16 @@
       return state;
     }, true, prior.inputs);
   };
+  // Same intake and manual confirmation as a typed report. No model, no scripted outcome.
+  $('demoMaintenance').onclick = () => {
+    if (!demoStore || busy || appState.viewer.pendingProposal) return;
+    exitVoice();
+    if ($('askInput').value.trim() && !confirm('Replace the unsent message with the maintenance report?')) return;
+    setView('overview');
+    const {day,from,to} = competition.maintenance;
+    const dayName = ['Monday','Tuesday','Wednesday','Thursday','Friday'][day];
+    return submitConsultation(`The ${competition.device} is under maintenance on ${dayName} from ${from}:00 to ${to}:00.`);
+  };
   $('clearDemoChat').onclick = () => {
     if (!demoStore || busy) return;
     exitVoice();
@@ -1439,6 +1450,12 @@
     $('launchDemo').hidden = !!demoStore;
     $('launchDemo').disabled = busy;
     $('demoControls').hidden = !demoStore;
+    const {day,from,to} = competition.maintenance;
+    const start = day*E.perDay + (from-8)*2;
+    const end = day*E.perDay + (to-8)*2;
+    $('demoMaintenance').hidden = !demoStore || !!viewer.pendingProposal ||
+      appState.totalTasksCount < competition.members.length ||
+      appState.outages.some(o => o.device === competition.device && o.start < end && o.end > start);
     $('openInspector').hidden = !demoStore;
     $('demoBrief').hidden = !demoStore || viewer.pendingProposal?.id !== demoStore.openingDraft;
     $('resetWorkspaceBtn').hidden = !!demoStore;

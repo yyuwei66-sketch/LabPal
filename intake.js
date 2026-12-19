@@ -117,7 +117,13 @@ const LabIntake = (() => {
     return {from:clock(start),to:clock(end),hours:end-start};
   }
 
+  // Route status reports before a bare time range can be interpreted as a booking.
+  // "Done" is not proof of downtime. The agent must resolve that ambiguity.
+  const doneStatus = /\b(?:is|was|will be)\s+done\b/i;
+  const workingStatus = /\b(?:is|was|will be) (?:working|operational|back online|usable|fixed)\b/i;
+  const unusable = /\b(?:(?:cannot|can not|can['’]t) be used|(?:is |will be |was )?not (?:working|operational|available|usable)|(?:isn['’]t|wasn['’]t) (?:working|operational|available|usable)|out of order|offline)\b/i;
   function outageMention(text) {
+    if (doneStatus.test(text) || workingStatus.test(text) || unusable.test(text)) return true;
     return /\b(?:outage|broken|(?<!write )(?<!note )down|maintenance|downtime|out of service)\b/i.test(text) ||
       /\b(?:is|will be|was|mark .{1,50} as) unavailable\b/i.test(text) && !/\b(?:I|he|she|they|we|samples?)\b/i.test(text);
   }
@@ -160,6 +166,8 @@ const LabIntake = (() => {
     const hours = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
     const spokenClock = new RegExp('(?<!:)\\b(half past )?('+hours.slice(1).join('|')+'|\\d{1,2})\\s+(?:in the (morning|afternoon)|(am|pm))\\b','gi');
     const phrase = cleanSpeech(raw)
+      .replace(/\b(eight|nine|ten|eleven)\s+(?:to|until)\s+(?:noon|midday)\b/gi,
+        (_,start)=>clockValue(start)+' am to 12 pm')
       .replace(new RegExp('\\bfrom ('+clockNumber+') (to|until) ('+clockNumber+')\\b(?!:|\\s+(?:hours?|minutes?))','gi'),
         (_,a,sep,b)=>'from '+clockValue(a)+' '+sep+' '+clockValue(b))
       .replace(new RegExp('\\bat ('+clockNumber+')\\b(?=\\s+(?:on|for|next|this|'+day+')\\b|[,.!?]?$)','gi'),
@@ -550,6 +558,6 @@ const LabIntake = (() => {
     return clarify ? {intent:'chat', items:[], clarify, source:'local'} : null;
   }
 
-  return { intervals, outageMention, clockRange, mentionsDevice, namedDevices, spokenRequest, schedulingGuard, availabilityQuestion, normalizeAddress, isGreeting, localDate, resolveTomorrow, limits, cleanSpeech, introduction, recognize, schedule, windows, planningHelp, invalidResource, missingBooking };
+  return { intervals, outageMention, doneStatus, workingStatus, unusable, clockRange, mentionsDevice, namedDevices, spokenRequest, schedulingGuard, availabilityQuestion, normalizeAddress, isGreeting, localDate, resolveTomorrow, limits, cleanSpeech, introduction, recognize, schedule, windows, planningHelp, invalidResource, missingBooking };
 })();
 if (typeof module !== 'undefined') module.exports = LabIntake;
