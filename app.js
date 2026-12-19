@@ -131,10 +131,7 @@
       {name:'Alex', deadline:'11 am'},
       {name:'Maya', deadline:'10 am'}
     ],
-    scenes: [
-      {device:'HPLC', label:'Chemistry lab', detail:'A shared sample analyzer', icon:'wave'},
-      {device:'3D Printer', label:'Campus makerspace', detail:'One prototype per hour', icon:'box'}
-    ]
+    device: 'HPLC'
   };
 
   // Demo workspaces have their own agents and no browser persistence.
@@ -470,7 +467,6 @@
 
     return {
       getState: id => snapshot(restoreTab(id)),
-      scenario,
       clearDemoChat(id) {
         if (!scenario) throw Error('Not in demo mode.');
         const ag = agents.find(a => a.id === id);
@@ -560,7 +556,8 @@
   let demoStore = null;
   let regularWorkspace = null;
 
-  async function prepareDemo(device) {
+  async function prepareDemo() {
+    const {device} = competition;
     const store = createBrowserStore(device);
     let state;
     // Only the example inputs are fixed. Use the same local intake, confirmation
@@ -1062,10 +1059,10 @@
     } finally { setBusy(false); }
   }
 
-  function startDemo(device) {
+  function startDemo() {
     if (!appState || busy) return;
     return changeWorkspace(async () => {
-      const next = await prepareDemo(device);
+      const next = await prepareDemo();
       if (!demoStore) {
         const inputs = new Map(unsent);
         inputs.set(activeAgentId, $('askInput').value);
@@ -1074,30 +1071,18 @@
       }
       $('recoveryAlert').hidden = true;
       demoStore = next.store;
+      demoStore.openingDraft = next.state.viewer.pendingProposal.id;
+      $('demoCast').innerHTML = competition.members.map(({name,deadline}) =>
+        `<span>${esc(name)} <b>by ${esc(deadline.toUpperCase())}</b></span>`).join('');
       return next.state;
     }, true);
   }
 
   $('launchDemo').onclick = () => {
-    if (!appState || busy || demoStore) return;
-    exitVoice();
-    $('demoCast').innerHTML = competition.members.map(({name,deadline}) =>
-      `<div><i>${esc(name[0])}</i>${esc(name)}<small>Due ${esc(deadline.toUpperCase())}</small></div>`).join('');
-    $('demoChoices').innerHTML = competition.scenes.map(scene => `
-      <button class="demo-scene" data-scenario="${esc(scene.device)}">${icon(scene.icon)}
-        <span>${esc(scene.label)}<small>${esc(scene.device)} · ${esc(scene.detail)}</small></span>
-        <span>${icon('arrow')}</span></button>`).join('');
-    $('demoDialog').showModal();
-  };
-  $('cancelDemo').onclick = () => $('demoDialog').close();
-  $('demoChoices').onclick = event => {
-    const btn = event.target.closest('[data-scenario]');
-    if (!btn) return;
-    $('demoDialog').close();
-    startDemo(btn.dataset.scenario);
+    if (!demoStore) startDemo();
   };
   $('resetDemo').onclick = () => {
-    if (demoStore && !busy) startDemo(demoStore.scenario);
+    if (demoStore) startDemo();
   };
   $('exitDemo').onclick = () => {
     if (!demoStore || busy) return;
@@ -1278,6 +1263,7 @@
     $('launchDemo').hidden = !!demoStore;
     $('launchDemo').disabled = busy;
     $('demoControls').hidden = !demoStore;
+    $('demoBrief').hidden = !demoStore || viewer.pendingProposal?.id !== demoStore.openingDraft;
     $('resetWorkspaceBtn').hidden = !!demoStore;
     if (demoStore) {
       $('recoveryNote').textContent = 'Temporary demo. Exit or reload to return to your regular workspace.';

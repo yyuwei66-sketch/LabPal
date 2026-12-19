@@ -390,19 +390,25 @@ dialog select,dialog input:not([type=radio]),dialog textarea {display:block;widt
 #resetDemo {background:light-dark(#d9f1e9,#1d433b);color:light-dark(#114f42,#aff6df)}
 #clearDemoChat {color:var(--sub);margin-top:3px}
 #demoControls:not([hidden]) + .members {margin-top:14px}
-#demoDialog {width:min(494px,94vw);max-height:94dvh}
-#demoDialog .drawer-head {font-size:13px;color:light-dark(#146551,#86e4c4)}
-#demoDialog h2 {font:700 34px Georgia,serif;margin:15px 0 4px}
-.demo-cast {display:flex;gap:8px;margin:20px 0}
-.demo-cast div {flex:1;text-align:center;padding:14px 0;background:var(--rail);border-radius:14px;font-weight:600}
-.demo-cast i {display:grid;place-items:center;margin:0 auto 7px;width:37px;height:37px;border-radius:50%;background:#97e6ce;color:#173b38;font:600 17px Georgia,serif}
-.demo-cast div:nth-child(2) i {background:#d5c4ff}
-.demo-cast div:nth-child(3) i {background:#ffcb74}
-#demoDialog small {display:block;font-weight:400;color:var(--sub);font-size:13px}
-.demo-scene {width:100%;padding:13px 14px;margin-top:8px;text-align:left;border:1px solid var(--line);justify-content:flex-start;gap:13px;font-size:16px;font-weight:600;border-radius:14px}
-.demo-scene span:last-child {margin-left:auto}
-.demo-scene:hover {border-color:light-dark(#146551,#86e4c4)}
-#demoDialog .demo-note {margin-top:17px;font-size:13px}
+#demoBrief {margin:4px 0 10px;padding:16px 20px;background:light-dark(#eef7f2,#1a302a);border-radius:16px}
+#demoBrief h2 {font:700 28px/1.15 Georgia,serif;color:light-dark(#103f3a,#c2f6dd)}
+#demoBrief p {margin:5px 0 12px;color:var(--sub);font-size:15px}
+#demoCast {display:flex;gap:8px}
+#demoCast span {flex:1;padding:8px 3px;text-align:center;background:#ccf1e2;color:#17352c;border-radius:9px}
+#demoCast span:nth-child(2) {background:#e6defb}
+#demoCast span:nth-child(3) {background:#ffe1ad}
+@media(max-width:610px) {
+  #demoBrief {padding:11px}
+  #demoBrief p,#demoCast {font-size:13px}
+  #demoCast b {display:block}
+}
+@media(max-height:640px) {
+  #demoBrief {padding:8px 12px}
+  #demoBrief h2 {font-size:20px}
+  #demoBrief p {display:none}
+  #demoCast span {padding:3px}
+  #demoCast {margin-top:5px}
+}
 #voiceStop:not([hidden]) {color:white;background:#b6223b;font-weight:600}
 #voiceStop:not([hidden]):hover {background:#94152a}
 @media(max-height:690px) {

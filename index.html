@@ -24,7 +24,7 @@
       <button data-view="calendar" data-icon="calendar">Team calendar</button>
       <button data-view="negotiation" data-icon="exchange">Negotiation</button>
     </nav>
-    <button id="launchDemo" data-icon="play" aria-haspopup="dialog" disabled>Launch demo</button>
+    <button id="launchDemo" data-icon="play" title="Open a temporary chemistry lab demo" disabled>Launch demo</button>
     <div id="demoControls" hidden>
       <span>Competition demo</span>
       <div><button id="resetDemo">Reset demo</button><button id="exitDemo">Exit demo</button></div>
@@ -68,6 +68,11 @@
           <button id="ttsToggle" title="Spoken replies on" aria-label="Spoken replies" aria-pressed="true" data-icon="sound"></button>
           <button id="agendaBtn" data-icon="agenda" aria-haspopup="dialog"><span id="agendaOwner"></span></button>
         </div>
+        <section id="demoBrief" hidden aria-labelledby="demoQuestion">
+          <h2 id="demoQuestion">Who gets 9 AM?</h2>
+          <p>One shared instrument. Three one-hour runs. No starts before 9 AM.</p>
+          <div id="demoCast"></div>
+        </section>
         <div id="teamUpdate" hidden></div>
         <div id="chatFeed" aria-live="polite"></div>
         <div id="voiceNotice" role="status" hidden></div>
@@ -185,14 +190,6 @@
     <div id="drawerBody"></div>
     <p class="tl-desc" id="recoveryNote"></p>
     <button id="resetWorkspaceBtn" class="btn-ghost">Reset workspace</button>
-  </dialog>
-  <dialog id="demoDialog" aria-labelledby="demoTitle" aria-describedby="demoDescription">
-    <div class="drawer-head"><strong>LabPal / Competition demo</strong><button id="cancelDemo" data-icon="close" aria-label="Close demo chooser"></button></div>
-    <h2 id="demoTitle">Who gets 9 AM?</h2>
-    <p id="demoDescription">Three researchers need the same instrument for one hour. Nobody can start before 9 AM.</p>
-    <div id="demoCast" class="demo-cast"></div>
-    <div id="demoChoices"></div>
-    <p class="demo-note">Two requests are confirmed. The third is yours to review. Exit or reload to return to your regular workspace.</p>
   </dialog>
   <dialog class="glass-modal" id="liveDialog" aria-labelledby="liveTitle">
     <form id="liveForm" autocomplete="off">
