@@ -9,6 +9,7 @@
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const paths = {
+    play:'M6 4L20 12L6 20Z',
     team:'M15 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM3 20v-1a6 5 0 0 1 6-5h4a6 5 0 0 1 6 5v1M18 5a3 3 0 0 1 0 6M21 14q2 1 2 5',
     exchange:'M3 8H20L16 4M21 16H4L8 20',
     arrow:'M4 12H20M14 6L20 12L14 18',
@@ -123,15 +124,31 @@
   }
 
   /* ---------- Browser-side store (powers GitHub Pages static link & offline mode) ---------- */
-  const localStore = (() => {
+  // Example inputs only. The normal workspace has no predefined members or devices.
+  const competition = {
+    members: [
+      {name:'Sophia', deadline:'1 pm'},
+      {name:'Alex', deadline:'11 am'},
+      {name:'Maya', deadline:'10 am'}
+    ],
+    scenes: [
+      {device:'HPLC', label:'Chemistry lab', detail:'A shared sample analyzer', icon:'wave'},
+      {device:'3D Printer', label:'Campus makerspace', detail:'One prototype per hour', icon:'box'}
+    ]
+  };
+
+  // Demo workspaces have their own agents and no browser persistence.
+  function createBrowserStore(scenario = '') {
     let labStart = A.upcomingMondayIso();
-    let labName = '';
-    let agents = A.createAgents(A.emptyProfiles());
+    let labName = scenario ? `Demo · ${scenario}` : '';
+    let agents = A.createAgents(scenario
+      ? competition.members.map(({name},i) => A.createBlankProfile(i + 1, name))
+      : A.emptyProfiles());
     let sharedDevices = [];
     let outages = [];
     let neg = null;
     let sessionApiKey = '';
-    try { sessionApiKey = sessionStorage.getItem('labpal_or_key') || ''; } catch { /* ignore */ }
+    if (!scenario) try { sessionApiKey = sessionStorage.getItem('labpal_or_key') || ''; } catch { /* ignore */ }
     let sessionModel = 'anthropic/claude-sonnet-5.5';
 
     function recompute(announceId = null, newOutages = []) {
@@ -150,12 +167,12 @@
     // schedule from confirmed profiles. Never replay a write or hydrate a token.
     const recoveryId = 'labpal:tab:v1:'+location.pathname.replace(/index\.html$/,'');
     let restored = false;
-    function saveTab(id) {
-      if (!restored) return;
+    function saveTab(id, inputs = unsent) {
+      if (scenario || !restored) return;
       try {
         const members = agents.map(a=>({
           profile:{...a.profile,credits:a.baseCredits,chat:a.profile.chat.slice(-80)},
-          issued:[...a.issuedIds], draft:a.pendingProposal?.requestText || unsent.get(a.id) || ''
+          issued:[...a.issuedIds], draft:a.pendingProposal?.requestText || inputs.get(a.id) || ''
         }));
         sessionStorage.setItem(recoveryId,JSON.stringify({labStart,labName,sharedDevices,outages,id,members}));
         $('recoveryNote').textContent='This tab keeps a recovery copy of the team schedule and recent messages. Reset clears it.';
@@ -167,7 +184,7 @@
       }
     }
     function restoreTab(id) {
-      if (restored) return id;
+      if (scenario || restored) return id;
       restored=true;
       try {
         const raw=sessionStorage.getItem(recoveryId);
@@ -453,6 +470,16 @@
 
     return {
       getState: id => snapshot(restoreTab(id)),
+      scenario,
+      clearDemoChat(id) {
+        if (!scenario) throw Error('Not in demo mode.');
+        const ag = agents.find(a => a.id === id);
+        // The pending readback owns the confirmation controls. Keep it actionable.
+        ag.profile.chat = ag.profile.chat.filter(m => ag.pendingProposal && m.proposalId === ag.pendingProposal.id);
+        ag.scheduleContext = null;
+        ag.followUpTask = null;
+        return snapshot(id);
+      },
       saveTab,
       negotiate: id => ({ spokenSummary: recompute(id), state: snapshot(id) }),
       addMember(name) {
@@ -510,11 +537,13 @@
         return { state: snapshot(id || agents[0].id) };
       },
       setApiKey(key, id) {
+        if (scenario) throw Error('Exit demo to change the workspace key.');
         sessionApiKey = String(key || '').trim();
         try { sessionStorage.setItem('labpal_or_key', sessionApiKey); } catch { /* ignore */ }
         return { state: snapshot(id) };
       },
       reset() {
+        if (scenario) throw Error('Use Reset demo instead.');
         try { sessionStorage.removeItem(recoveryId); } catch {}
         $('recoveryAlert').hidden=true;
         labStart = A.upcomingMondayIso();
@@ -526,10 +555,31 @@
         return { state: snapshot(agents[0].id) };
       }
     };
-  })();
+  }
+  const localStore = createBrowserStore();
+  let demoStore = null;
+  let regularWorkspace = null;
+
+  async function prepareDemo(device) {
+    const store = createBrowserStore(device);
+    let state;
+    // Only the example inputs are fixed. Use the same local intake, confirmation
+    // and negotiation paths as the normal UI, never a model or a fixture plan.
+    for (const [i,{deadline}] of competition.members.entries()) {
+      const id = `agent_${i+1}`;
+      const text = `I need the ${device} for one hour on Tuesday at 9 am. Not before 9 am. Finish by Tuesday at ${deadline}.`;
+      const turn = await store.consult(id, text, undefined, undefined, true);
+      const draft = turn.state.viewer.pendingProposal;
+      if (!draft || draft.items.length !== 1 || draft.items[0].device !== device)
+        throw Error('Demo request needs review. Your workspace has not changed.');
+      state = i < competition.members.length - 1 ? store.confirm(id, true, draft.id).state : turn.state;
+    }
+    return {store, state};
+  }
 
   /* ---------- API Communication ---------- */
   async function apiGetState(agentId = activeAgentId) {
+    if (demoStore) return demoStore.getState(agentId);
     const isGithubPages = /\.github\.io$/i.test(location.hostname);
     if (!useLocalFallback && !isGithubPages && location.protocol.startsWith('http')) {
       try {
@@ -575,7 +625,7 @@
   }
 
   async function apiPost(path, body = {}) {
-    if (!useLocalFallback && location.protocol.startsWith('http')) {
+    if (!demoStore && !useLocalFallback && location.protocol.startsWith('http')) {
       // A failed write must not silently start a separate browser workspace.
       const r = await fetch(path, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
@@ -585,16 +635,17 @@
       if (!r.ok) throw Error(data.error || 'Request failed');
       return data;
     }
-    if (path === '/api/member/add') return localStore.addMember(body.name);
-    if (path === '/api/consult') return await localStore.consult(body.agentId, body.text, body.revisionOf, body.continuationOf, body.live);
-    if (path === '/api/confirm') return localStore.confirm(body.agentId, body.accept, body.proposalId);
-    if (path === '/api/outage') return localStore.addOutage(body.agentId, body.device, body.day, body.fromSlot, body.toSlot);
-    if (path === '/api/memory/delete') return localStore.deleteMemory(body.agentId, body.kind, body.index);
-    if (path === '/api/profiles') return localStore.setProfiles(body.profiles, body.agentId);
-    if (path === '/api/apikey') return localStore.setApiKey(body.apiKey, body.agentId);
-    if (path === '/api/negotiate') return localStore.negotiate(body.agentId);
-    if (path === '/api/reset') return localStore.reset();
-    return { state: localStore.getState(body.agentId) };
+    const store = demoStore || localStore;
+    if (path === '/api/member/add') return store.addMember(body.name);
+    if (path === '/api/consult') return await store.consult(body.agentId, body.text, body.revisionOf, body.continuationOf, body.live);
+    if (path === '/api/confirm') return store.confirm(body.agentId, body.accept, body.proposalId);
+    if (path === '/api/outage') return store.addOutage(body.agentId, body.device, body.day, body.fromSlot, body.toSlot);
+    if (path === '/api/memory/delete') return store.deleteMemory(body.agentId, body.kind, body.index);
+    if (path === '/api/profiles') return store.setProfiles(body.profiles, body.agentId);
+    if (path === '/api/apikey') return store.setApiKey(body.apiKey, body.agentId);
+    if (path === '/api/negotiate') return store.negotiate(body.agentId);
+    if (path === '/api/reset') return store.reset();
+    return { state: store.getState(body.agentId) };
   }
 
   /* ---------- Voice call, dictation and readback ---------- */
@@ -621,7 +672,7 @@
   }
 
   function voiceCloudActive() {
-    return !useLocalFallback && appState?.llm?.connected && location.protocol.startsWith('http');
+    return !demoStore && !useLocalFallback && appState?.llm?.connected && location.protocol.startsWith('http');
   }
 
   const live = LabLive.create({
@@ -837,6 +888,7 @@
     }
     document.querySelectorAll('[data-action],[data-times]').forEach(btn => { btn.disabled = value; });
     $('startCall').disabled = value;
+    for (const id of ['launchDemo','resetDemo','exitDemo','clearDemoChat']) $(id).disabled = value || !appState;
     $('geminiCall').disabled = value;
     voice.render();
   }
@@ -887,7 +939,7 @@
         || LabIntake.planningHelp(clean) || LabIntake.outageMention(clean) || LabIntake.clockRange(clean)
         || LabIntake.schedulingGuard(clean) || LabIntake.availabilityQuestion(clean) || A.optionRequest(clean) || /^(?:m\d+_|[a-z])\d+[.!]?$/i.test(clean) || /\btomorrow\b/i.test(clean)
         || Object.keys(LabIntake.limits(A.normalizeIntake(LabIntake.spokenRequest(clean))).values).length > 0;
-      if (!contextual && !LabIntake.isGreeting(clean) && (reviewKey || (liveCall && hasLiveServer))) {
+      if ((!demoStore || liveCall) && !contextual && !LabIntake.isGreeting(clean) && (reviewKey || (liveCall && hasLiveServer))) {
         const r = await fetch('/api/understand', {method:'POST',redirect:'error',
           headers:{...reviewHeaders(),'Content-Type':'application/json'},
           body:JSON.stringify({text:clean,devices:appState.devices}),signal:AbortSignal.timeout(19000)});
@@ -981,13 +1033,14 @@
     $('briefingDrawer').close();
   }
 
-  async function changeWorkspace(load, reset = false) {
+  async function changeWorkspace(load, reset = false, restoreInputs = null) {
     exitVoice();
     if (busy) return;
     setBusy(true);
     try {
       const next = await load();
       leaveMember(reset);
+      if (restoreInputs) for (const [id, text] of restoreInputs) unsent.set(id, text);
       appState = next;
       activeAgentId = next.viewer.profile.id;
       $('askInput').value = unsent.get(activeAgentId) || '';
@@ -1008,6 +1061,65 @@
       renderChatFeed();
     } finally { setBusy(false); }
   }
+
+  function startDemo(device) {
+    if (!appState || busy) return;
+    return changeWorkspace(async () => {
+      const next = await prepareDemo(device);
+      if (!demoStore) {
+        const inputs = new Map(unsent);
+        inputs.set(activeAgentId, $('askInput').value);
+        if (useLocalFallback) localStore.saveTab(activeAgentId, inputs);
+        regularWorkspace = {state:appState, inputs, alertHidden:$('recoveryAlert').hidden};
+      }
+      $('recoveryAlert').hidden = true;
+      demoStore = next.store;
+      return next.state;
+    }, true);
+  }
+
+  $('launchDemo').onclick = () => {
+    if (!appState || busy || demoStore) return;
+    exitVoice();
+    $('demoCast').innerHTML = competition.members.map(({name,deadline}) =>
+      `<div><i>${esc(name[0])}</i>${esc(name)}<small>Due ${esc(deadline.toUpperCase())}</small></div>`).join('');
+    $('demoChoices').innerHTML = competition.scenes.map(scene => `
+      <button class="demo-scene" data-scenario="${esc(scene.device)}">${icon(scene.icon)}
+        <span>${esc(scene.label)}<small>${esc(scene.device)} · ${esc(scene.detail)}</small></span>
+        <span>${icon('arrow')}</span></button>`).join('');
+    $('demoDialog').showModal();
+  };
+  $('cancelDemo').onclick = () => $('demoDialog').close();
+  $('demoChoices').onclick = event => {
+    const btn = event.target.closest('[data-scenario]');
+    if (!btn) return;
+    $('demoDialog').close();
+    startDemo(btn.dataset.scenario);
+  };
+  $('resetDemo').onclick = () => {
+    if (demoStore && !busy) startDemo(demoStore.scenario);
+  };
+  $('exitDemo').onclick = () => {
+    if (!demoStore || busy) return;
+    const prior = regularWorkspace;
+    return changeWorkspace(async () => {
+      const state = prior.state;
+      demoStore = regularWorkspace = null;
+      $('recoveryAlert').hidden = prior.alertHidden;
+      return state;
+    }, true, prior.inputs);
+  };
+  $('clearDemoChat').onclick = () => {
+    if (!demoStore || busy) return;
+    exitVoice();
+    if (!confirm('Clear this demo member’s messages? Bookings and the current draft will stay.')) return;
+    const input = $('askInput').value;
+    leaveMember();
+    $('askInput').value = input;
+    appState = demoStore.clearDemoChat(activeAgentId);
+    setView('overview');
+    renderAll();
+  };
 
   function switchStudent(agentId) {
     return changeWorkspace(() => apiGetState(agentId));
@@ -1163,7 +1275,13 @@
     const neg = appState.negotiation;
     activeAgentId = prof.id;
     unsent.delete(activeAgentId);
-    if (useLocalFallback) localStore.saveTab(activeAgentId);
+    $('launchDemo').hidden = !!demoStore;
+    $('launchDemo').disabled = busy;
+    $('demoControls').hidden = !demoStore;
+    $('resetWorkspaceBtn').hidden = !!demoStore;
+    if (demoStore) {
+      $('recoveryNote').textContent = 'Temporary demo. Exit or reload to return to your regular workspace.';
+    } else if (useLocalFallback) localStore.saveTab(activeAgentId);
     else {
       $('recoveryNote').textContent='This workspace stays on the local server until you reset it or restart the server.';
       try { sessionStorage.setItem('labpal:viewer',activeAgentId); } catch {}
@@ -1504,7 +1622,7 @@
         </div>
       </div>
 
-      <div class="mem-section">
+      <div class="mem-section" ${demoStore ? 'hidden' : ''}>
         <h3>OpenRouter</h3>
         ${warn ? `<p style="color:light-dark(#a11237, #fda4af);font-size:12px;margin:0 0 6px">${esc(warn)}</p>` : `<p class="sub-muted">Status: ${esc(appState.llm?.provider)} (${esc(appState.llm?.model)})</p>`}
         <input id="apiKeyInput" type="password" class="drawer-input" placeholder="Paste standard sk-or-v1-... key from openrouter.ai/settings/keys">
@@ -1905,7 +2023,7 @@
     $('askInput').value = unsent.get(activeAgentId) || '';
     renderAll();
     window.addEventListener('pagehide', () => {
-      if (!useLocalFallback || !appState) return;
+      if (demoStore || !useLocalFallback || !appState) return;
       unsent.set(activeAgentId,$('askInput').value);
       localStore.saveTab(activeAgentId);
     });

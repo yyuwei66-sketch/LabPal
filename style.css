@@ -379,3 +379,36 @@ dialog select,dialog input:not([type=radio]),dialog textarea {display:block;widt
   #voiceEntry button svg {display:none}
   #voiceEntry button {padding:5px 4px}
 }
+
+/* Competition scenarios are separate from workspace navigation and data. */
+#launchDemo,#demoControls {margin-top:14px;border-top:1px solid var(--line);border-radius:0;padding:13px 12px 4px}
+#launchDemo {justify-content:flex-start;color:light-dark(#146551,#86e4c4);gap:12px;font-weight:600;padding-bottom:10px}
+#demoControls {padding-inline:2px}
+#demoControls>span {display:block;color:light-dark(#146551,#86e4c4);font-size:12px;font-weight:650;letter-spacing:.02em;margin:0 0 6px 9px}
+#demoControls>div {display:flex;gap:4px}
+#demoControls button {font-size:13px;padding:7px 8px;white-space:nowrap}
+#resetDemo {background:light-dark(#d9f1e9,#1d433b);color:light-dark(#114f42,#aff6df)}
+#clearDemoChat {color:var(--sub);margin-top:3px}
+#demoControls:not([hidden]) + .members {margin-top:14px}
+#demoDialog {width:min(494px,94vw);max-height:94dvh}
+#demoDialog .drawer-head {font-size:13px;color:light-dark(#146551,#86e4c4)}
+#demoDialog h2 {font:700 34px Georgia,serif;margin:15px 0 4px}
+.demo-cast {display:flex;gap:8px;margin:20px 0}
+.demo-cast div {flex:1;text-align:center;padding:14px 0;background:var(--rail);border-radius:14px;font-weight:600}
+.demo-cast i {display:grid;place-items:center;margin:0 auto 7px;width:37px;height:37px;border-radius:50%;background:#97e6ce;color:#173b38;font:600 17px Georgia,serif}
+.demo-cast div:nth-child(2) i {background:#d5c4ff}
+.demo-cast div:nth-child(3) i {background:#ffcb74}
+#demoDialog small {display:block;font-weight:400;color:var(--sub);font-size:13px}
+.demo-scene {width:100%;padding:13px 14px;margin-top:8px;text-align:left;border:1px solid var(--line);justify-content:flex-start;gap:13px;font-size:16px;font-weight:600;border-radius:14px}
+.demo-scene span:last-child {margin-left:auto}
+.demo-scene:hover {border-color:light-dark(#146551,#86e4c4)}
+#demoDialog .demo-note {margin-top:17px;font-size:13px}
+#voiceStop:not([hidden]) {color:white;background:#b6223b;font-weight:600}
+#voiceStop:not([hidden]):hover {background:#94152a}
+@media(max-height:690px) {
+  #sidebar {overflow-y:auto;padding-block:10px}
+  #sidebar .brand {margin-bottom:10px}
+  #studentSwitcher {min-height:114px}
+  #sidebar :is(nav,footer) button {padding-block:6px}
+  #demoControls {margin-top:5px;padding-top:5px}
+}
