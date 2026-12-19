@@ -114,6 +114,7 @@
     <section id="view-calendar" class="wide-view" hidden>
       <div class="card-head">
         <div><h2 id="calTitle">Calendar</h2><p id="calSubtitle"></p></div>
+        <button id="toggleDemoWeek" class="btn-ghost" hidden>Week view</button>
         <div id="calControls">
           <div class="mini-toggle">
             <button class="active" data-calscope="public">Team</button>
@@ -130,7 +131,9 @@
         <p>Confirm a request with a personal agent to see it here.</p>
         <button class="btn-accent" data-view="overview">Open agent network</button>
       </div>
+      <section id="demoDay" hidden aria-label="Instrument schedule"></section>
       <div id="calendarTables"></div>
+      <button id="addThirdRequest" class="btn-accent" data-icon="plus" hidden>Add third request</button>
       <details id="utilization"><summary>Equipment use · Week 1</summary><div id="pressureHeatmap"></div></details>
     </section>
     <section id="view-negotiation" class="wide-view" hidden>

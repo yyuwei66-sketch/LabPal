@@ -140,11 +140,12 @@
     let labStart = A.upcomingMondayIso();
     let labName = scenario ? `Demo · ${scenario}` : '';
     let agents = A.createAgents(scenario
-      ? competition.members.map(({name},i) => A.createBlankProfile(i + 1, name))
+      ? competition.members.slice(0,-1).map(({name},i) => A.createBlankProfile(i + 1, name))
       : A.emptyProfiles());
     let sharedDevices = [];
     let outages = [];
     let neg = null;
+    let previousSlots = null;
     let sessionApiKey = '';
     if (!scenario) try { sessionApiKey = sessionStorage.getItem('labpal_or_key') || ''; } catch { /* ignore */ }
     let sessionModel = 'anthropic/claude-sonnet-5.5';
@@ -155,6 +156,9 @@
         if (ag.profile.labName && !labName) labName = ag.profile.labName;
       }
       let receipt = '';
+      // Compare the published slots before the latest change, including form downtime.
+      if (scenario && neg && agents.length >= competition.members.length && (announceId || newOutages.length))
+        previousSlots = neg.finalSlots;
       neg = N.runNegotiation(agents, { outages, sharedDevices, startDate: labStart,
         announceId: announceId, newOutages, onReceipt:message => { receipt = message; } });
       return receipt;
@@ -468,6 +472,7 @@
 
     return {
       getState: id => snapshot(restoreTab(id)),
+      get previousSlots() { return previousSlots; },
       clearDemoChat(id) {
         if (!scenario) throw Error('Not in demo mode.');
         const ag = agents.find(a => a.id === id);
@@ -479,6 +484,21 @@
       },
       saveTab,
       negotiate: id => ({ spokenSummary: recompute(id), state: snapshot(id) }),
+      // Stage the new agent separately: the two-person plan survives an invalid draft.
+      async inviteLastMember() {
+        if (!scenario || this.invitedId) throw Error('This request is already open.');
+        const {name, deadline} = competition.members.at(-1);
+        const member = new A.AuraAgent(A.createBlankProfile(agents.length+1, name));
+        const slots = neg.finalSlots;
+        await member.consult(demoRequest(deadline), slots, sharedDevices,
+          message => richLocalParse(member, message, slots), undefined, undefined, labStart);
+        checkDemoRequest(member.pendingProposal);
+        agents.push(member);
+        this.invitedId = member.id;
+        this.openingDraft = member.pendingProposal.id;
+        recompute(null);
+        return snapshot(member.id);
+      },
       addMember(name) {
         let nextNum = agents.length + 1;
         while (agents.some(a => a.id === `agent_${nextNum}`)) nextNum++;
@@ -557,22 +577,26 @@
   let demoStore = null;
   let regularWorkspace = null;
 
+  function demoRequest(deadline) {
+    return `I need the ${competition.device} for one hour on Tuesday at 9 am. Not before 9 am. Finish by Tuesday at ${deadline}.`;
+  }
+
+  function checkDemoRequest(draft) {
+    if (draft?.items.length !== 1 || draft.items[0].kind !== 'add_task' || draft.items[0].device !== competition.device)
+      throw Error('Demo request needs review. Please reset the demo.');
+  }
+
   async function prepareDemo() {
-    const {device} = competition;
-    const store = createBrowserStore(device);
-    let state;
-    // Only the example inputs are fixed. Use the same local intake, confirmation
-    // and negotiation paths as the normal UI, never a model or a fixture plan.
-    for (const [i,{deadline}] of competition.members.entries()) {
+    const store = createBrowserStore(competition.device);
+    // The opening calendar is computed from two confirmed inputs, not preset slots.
+    for (const [i,{deadline}] of competition.members.slice(0,-1).entries()) {
       const id = `agent_${i+1}`;
-      const text = `I need the ${device} for one hour on Tuesday at 9 am. Not before 9 am. Finish by Tuesday at ${deadline}.`;
-      const turn = await store.consult(id, text, undefined, undefined, true);
+      const turn = await store.consult(id, demoRequest(deadline), undefined, undefined, true);
       const draft = turn.state.viewer.pendingProposal;
-      if (!draft || draft.items.length !== 1 || draft.items[0].device !== device)
-        throw Error('Demo request needs review. Your workspace has not changed.');
-      state = i < competition.members.length - 1 ? store.confirm(id, true, draft.id).state : turn.state;
+      checkDemoRequest(draft);
+      store.confirm(id, true, draft.id);
     }
-    return {store, state};
+    return {store, state:store.getState('agent_1')};
   }
 
   /* ---------- API Communication ---------- */
@@ -886,6 +910,7 @@
     }
     document.querySelectorAll('[data-action],[data-times]').forEach(btn => { btn.disabled = value; });
     $('openInspector').disabled = value;
+    $('addThirdRequest').disabled = value;
     $('startCall').disabled = value;
     for (const id of ['launchDemo','resetDemo','exitDemo','clearDemoChat','demoMaintenance']) $(id).disabled = value || !appState;
     $('geminiCall').disabled = value;
@@ -1005,10 +1030,16 @@
     liveStatusNote = accept ? 'Coordinating with peer agents…' : 'Discarding draft…';
     renderChatFeed();
     try {
+      const showResult = accept && demoStore?.openingDraft === proposalId;
       const res = await apiPost('/api/confirm', { agentId: activeAgentId, accept, proposalId });
       liveStatusNote = '';
       appState = res.state;
       activeAgentId = appState.viewer.profile.id;
+      if (showResult) {
+        demoStore.weekView = false;
+        setView('calendar');
+        $('view-calendar').scrollTop = 0;
+      }
       renderAll();
       if (live.active && res.spokenSummary) live.receipt(res.spokenSummary);
       else if (res.spokenSummary) voice.say(res.spokenSummary, token);
@@ -1032,7 +1063,7 @@
     $('briefingDrawer').close();
   }
 
-  async function changeWorkspace(load, reset = false, restoreInputs = null) {
+  async function changeWorkspace(load, reset = false, restoreInputs = null, view = 'overview') {
     exitVoice();
     if (busy) return;
     setBusy(true);
@@ -1052,7 +1083,7 @@
           document.querySelectorAll('[data-' + key + ']').forEach(btn => btn.classList.toggle('active', btn.dataset[key] === val));
         }
       }
-      setView('overview');
+      setView(view);
       renderAll();
     } catch (err) {
       liveStatusNote = 'Error: ' + err.message;
@@ -1245,15 +1276,29 @@
       }
       $('recoveryAlert').hidden = true;
       demoStore = next.store;
-      demoStore.openingDraft = next.state.viewer.pendingProposal.id;
+      $('view-calendar').scrollTop = 0;
+      return next.state;
+    }, true, null, 'calendar');
+  }
+
+  $('addThirdRequest').onclick = () => {
+    if (!demoStore || demoStore.invitedId || busy) return;
+    return changeWorkspace(async () => {
+      const state = await demoStore.inviteLastMember();
+      selectedClashIdx = 0;
       $('demoCast').innerHTML = competition.members.map(({name,deadline,portrait}) => `
         <div class="demo-person">
           <img src="${esc(portrait)}" width="63" height="65" alt="">
           <div><strong>${esc(name)}</strong> <span>by <b>${esc(deadline.toUpperCase())}</b></span></div>
         </div>`).join('');
-      return next.state;
-    }, true);
-  }
+      return state;
+    });
+  };
+  $('toggleDemoWeek').onclick = () => {
+    if (!demoStore || busy) return;
+    demoStore.weekView = !demoStore.weekView;
+    setView('calendar');
+  };
 
   $('launchDemo').onclick = () => {
     if (!demoStore) startDemo();
@@ -1457,7 +1502,8 @@
       appState.totalTasksCount < competition.members.length ||
       appState.outages.some(o => o.device === competition.device && o.start < end && o.end > start);
     $('openInspector').hidden = !demoStore;
-    $('demoBrief').hidden = !demoStore || viewer.pendingProposal?.id !== demoStore.openingDraft;
+    $('demoBrief').hidden = !demoStore?.openingDraft || viewer.pendingProposal?.id !== demoStore.openingDraft;
+    if (!demoStore?.openingDraft) $('demoCast').replaceChildren();
     $('resetWorkspaceBtn').hidden = !!demoStore;
     if (demoStore) {
       $('recoveryNote').textContent = 'Temporary demo. Exit or reload to return to your regular workspace.';
@@ -1659,6 +1705,47 @@
     }
   }
 
+  // Project the same public bookings as the full calendar. A modified workspace
+  // with a different resource or day falls back to the regular week view.
+  function renderDemoDay(isPersonal) {
+    const panel = $('demoDay');
+    const toggle = $('toggleDemoWeek');
+    const invite = $('addThirdRequest');
+    const day = competition.maintenance.day;
+    const {publicCalendar, outages, negotiation:n, totalTasksCount} = appState;
+    const onDay = b => b.device === competition.device && Math.floor(b.start/E.perDay) === day;
+    const available = demoStore && publicCalendar.length && publicCalendar.every(onDay) && outages.every(onDay);
+    const visible = available && !demoStore.weekView && !isPersonal;
+    toggle.hidden = !available;
+    toggle.textContent = visible ? 'Week view' : 'Day view';
+    invite.hidden = !demoStore || !!demoStore.invitedId || isPersonal;
+    panel.hidden = !visible;
+    $('calendarTables').hidden = !!visible;
+    $('utilization').hidden = !!visible || !publicCalendar.length;
+    if (!visible) { panel.replaceChildren(); return; }
+
+    const review = n.remainingClashesCount || n.auditErrors.length || n.missedDeadlines.length || publicCalendar.length < totalTasksCount;
+    const rows = [...publicCalendar, ...outages].sort((a,b)=>a.start-b.start).map(b=>{
+      const person = b.agent && appState.directory.find(m=>m.id===b.agent);
+      const profile = person && competition.members.find(m=>m.name===person.name);
+      const image = profile ? `<img src="${esc(profile.portrait)}" alt="" width="60" height="60">` : icon(person?'team':'clock');
+      const from = b.start % E.perDay;
+      const to = person ? from+b.duration : b.end-day*E.perDay;
+      const old = demoStore.previousSlots?.[b.id];
+      let change = '';
+      if (person && !review) {
+        if (!demoStore.previousSlots) change = 'Confirmed';
+        else if (old == null) change = 'New request';
+        else if (old !== b.start) change = `Was ${Math.floor(old/E.perDay)===day ? E.at(old%E.perDay) : esc(A.formatSlot(old))}`;
+      }
+      return `<li class="demo-run${person?'':' closed'}">
+        <time datetime="${E.at(from)}">${E.at(from)}–${E.at(to)}</time><div>${image}<strong>${person?esc(agentLabel(person)):'Maintenance'}</strong></div><span>${change}</span></li>`;
+    }).join('');
+    panel.innerHTML = `<header><h3>${esc(competition.device)} · ${esc(appState.formattedDates[day])}</h3>
+      <span class="${review?'warning':''}">${ixCount(publicCalendar.length,'booking')} · ${review?'Needs review':'No overlaps'}</span></header>
+      <ol>${rows}</ol>`;
+  }
+
   function renderCalendarView(neg, prof, explanations) {
     const isPersonal = calScope === 'personal';
     const shortLabel = agentLabel(prof);
@@ -1699,7 +1786,9 @@
     const hasData = !!(items.length || showOutages);
     $('calEmpty').hidden = hasData;
     $('groupControls').hidden = empty;
-    $('utilization').hidden = !appState.publicCalendar.length;
+    renderDemoDay(isPersonal);
+    $('calSubtitle').hidden = !$('demoDay').hidden;
+    if (!$('demoDay').hidden) $('calControls').hidden = true;
     const rows = calGroup === 'device'
       ? appState.devices.filter(d => items.some(it => it.device === d) || appState.outages?.some(o => o.device === d))
       : [...new Set(items.map(it => it.person))];

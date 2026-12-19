@@ -611,3 +611,35 @@ dialog select,dialog input:not([type=radio]),dialog textarea {display:block;widt
   .ix-track {gap:7px}.ix-track i {min-width:3px}
   #inspectorBody {gap:14px}
 }
+
+/* Demo day view: actual team slots, before and after the new request. */
+#view-calendar:has(#demoDay:not([hidden])) {padding-inline:max(5%, (100% - 880px)/2)}
+#demoDay header,#demoDay li,#demoDay li>div {display:flex;align-items:center;gap:16px}
+#demoDay header {justify-content:space-between;flex-wrap:wrap;padding:12px 0 19px;gap:8px}
+#demoDay h3 {font:700 clamp(23px,2.35vw,36px)/1.2 Georgia,serif;letter-spacing:-.04em}
+#demoDay header span {font-size:16px;color:var(--sub)}
+#demoDay header .warning {color:light-dark(#a54d12,#ffc791)}
+#demoDay ol {padding:0;margin:0;list-style:none}
+#demoDay li {display:grid;grid-template-columns:35% 1fr auto;border-top:1px solid var(--line);padding:clamp(14px,2.6vh,28px) 0;min-width:0}
+#demoDay time {font-variant-numeric:tabular-nums;font-size:clamp(21px,2.1vw,31px);font-weight:600;letter-spacing:-.045em;white-space:nowrap}
+#demoDay li>div {font-size:clamp(18px,1.7vw,26px);letter-spacing:-.03em;overflow-wrap:anywhere;min-width:0}
+#demoDay li strong {font-weight:600}
+#demoDay img {object-fit:contain;flex:none}
+#demoDay li span {color:var(--sub);font-size:16px}
+#demoDay li.closed {color:light-dark(#a54d12,#ffc791)}
+#demoDay li.closed svg {width:60px;height:35px}
+#addThirdRequest {margin-top:20px;font-size:16px;padding:11px 18px}
+@media(prefers-reduced-motion:no-preference){
+  #demoDay li {animation:arrive .32s ease-out backwards}
+  #demoDay li:nth-child(2) {animation-delay:.1s}
+  #demoDay li:nth-child(3) {animation-delay:.2s}
+}
+@media(max-width:760px){
+  #demoDay li {grid-template-columns:44% minmax(0,1fr);gap:2px 8px}
+  #demoDay li>div {gap:6px;font-size:17px}
+  #demoDay li span {grid-column:2;font-size:14px}
+  #demoDay li img,#demoDay li.closed svg {width:34px;height:36px}
+  #demoDay time {font-size:18px}
+  #demoDay header span {font-size:14px}
+  #addThirdRequest {width:100%}
+}
