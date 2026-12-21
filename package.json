@@ -1,0 +1,12 @@
+{
+  "name": "labpal",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.cjs",
+    "test": "node tests/run.cjs",
+    "test:ui": "node tests/competition-ui.cjs && node tests/three-member-ui.cjs"
+  }
+}
